@@ -4296,7 +4296,7 @@ export function App() {
                     onClick={() => { setMsgAnchor(null); setHighlightMsgId(null); setOpenConvIds((ids) => ids.includes(id) ? ids : [...ids, id]); setActiveTab(`conv:${id}`); setSelSource("conv"); if (bot) setDetailBotId(bot.id); }}
                     className="focus-ring-inset no-hover-tint flex max-w-[170px] items-center gap-1.5 rounded-md py-1.5">
                     <Avatar member={bot} size={18} />
-                    <span className="truncate">{bot?.name ?? "单聊"}{c.title ? ` · ${c.title}` : ""}</span>
+                    <span className="truncate">{bot?.name ?? "单聊"}</span>
                   </button>
                   <button type="button" aria-label={`关闭单聊页签 ${bot?.name ?? ""}`} onClick={() => closeConvTab(id)}
                     className="focus-ring-inset no-hover-tint flex h-6 w-9 shrink-0 items-center justify-center rounded-md hover:bg-[var(--hover)] md:w-6"><X size={12} /></button>
