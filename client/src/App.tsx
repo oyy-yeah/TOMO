@@ -3279,7 +3279,7 @@ export function App() {
   const leftPanel = (
     <div className="flex h-full flex-col px-3 pt-safe-offset-3 pb-safe-offset-3 md:pt-2.5">
       {/* 顶部小图标行：收起侧边栏（左上角）/ 搜索 / 新对话 */}
-      <div className="flex items-center gap-0.5 pr-11 md:pr-0">
+      <div className="flex shrink-0 items-center gap-0.5 pr-11 md:pr-0">
         {sidebarToggle}
         <span className="ml-auto flex items-center gap-0.5">
           <button type="button" aria-label="全局搜索（bot、房间与聊天记录）" aria-expanded={searchOpen} title="搜索 (Ctrl+K)"
@@ -3301,7 +3301,7 @@ export function App() {
           }}
           className="anim-pop focus-glow mt-2 w-full rounded-lg border border-[var(--border)] bg-[var(--field-bg)] px-3 py-2 text-[13px] text-[var(--text)] outline-none placeholder:text-[var(--faint)]" />
       )}
-      <div className="flex items-baseline gap-2 px-2 pt-3">
+      <div className="flex shrink-0 items-baseline gap-2 px-2 pt-3">
         <span className="text-[14px] font-semibold tracking-tight text-[var(--text)]">TOMO</span>
         <span className="tnum text-[11px] text-[var(--faint)]">
           {data.members.filter((m) => m.connectionStatus === "connected").length} 已接入
@@ -3518,13 +3518,15 @@ export function App() {
    * 点头像进单聊/房间，侧边栏保持收起不展开；hover/focus 出名称 tooltip。 */
   const railSectionHead = (label: string, open: boolean, toggle: () => void) => (
     <button type="button" aria-expanded={open} aria-label={`${open ? "收起" : "展开"}${label}列表`} onClick={toggle}
-      className="focus-ring-inset no-hover-tint flex min-h-0 w-12 items-center justify-center gap-0.5 rounded-lg py-1 text-[12px] leading-4 font-bold tracking-tight text-[var(--dim)] hover:bg-[var(--hover)] hover:text-[var(--text)]">
+      className="focus-ring-inset no-hover-tint flex min-h-0 w-12 shrink-0 items-center justify-center gap-0.5 rounded-lg py-1 text-[12px] leading-4 font-bold tracking-tight text-[var(--dim)] hover:bg-[var(--hover)] hover:text-[var(--text)]">
       {label}
       <ChevronDown size={11} aria-hidden="true"
         className={`shrink-0 transition-transform duration-300 ${open ? "" : "-rotate-90"}`} />
     </button>
   );
-  const railBtnCls = "focus-ring-inset no-hover-tint relative flex h-12 min-h-0 w-12 items-center justify-center rounded-2xl transition-colors duration-200";
+  // shrink-0 是防挤压关键：flex 纵列里子项默认可收缩，bot 多时头像行会被
+  // 压扁重叠而不是溢出滚动；锁死高度后多余的走滚动区上下滑。
+  const railBtnCls = "focus-ring-inset no-hover-tint relative flex h-12 min-h-0 w-12 shrink-0 items-center justify-center rounded-2xl transition-colors duration-200";
   const railBot = (m: Member) => {
     const selected = selSource === "bot" && (landingBot?.id === m.id || activeConvBot?.id === m.id || detailBotId === m.id);
     const dimmed = quotaDimmed(m);
@@ -3553,7 +3555,9 @@ export function App() {
         className="pressable focus-ring-inset no-hover-tint mt-1 flex h-9 min-h-0 w-9 shrink-0 items-center justify-center rounded-full text-[var(--dim)] hover:bg-[var(--hover)] hover:text-[var(--text)]">
         <Search size={16} aria-hidden="true" />
       </button>
-      <div className="slim-scroll mt-1.5 flex min-h-0 w-full flex-1 flex-col items-center overflow-y-auto pb-1" onScroll={hideTip}>
+      {/* Bot 区独立上下滚动：bot 再多也只在这个区里滑，不挤压下面的
+          Room 固定区和设置按钮（两者始终可见）。 */}
+      <div className="slim-scroll mt-1.5 flex min-h-0 w-full flex-1 flex-col items-center overflow-x-hidden overflow-y-auto pb-1" onScroll={hideTip}>
         {railSectionHead("Bot", botsSectionOpen, () => setBotsSectionOpen((v) => !v))}
         {botsSectionOpen && (
           data.folders.length === 0
@@ -3561,14 +3565,14 @@ export function App() {
             : (
               <>
                 {data.folders.map((f) => (
-                  <div key={f.id} className="flex w-full flex-col items-center">
+                  <div key={f.id} className="flex w-full shrink-0 flex-col items-center">
                     <div className="my-1.5 h-px w-8 shrink-0 bg-[var(--border)]" aria-hidden="true" />
                     <button type="button" aria-expanded={!f.collapsed}
                       aria-label={`${f.collapsed ? "展开" : "收起"}文件夹 ${f.name}`}
                       onClick={() => { hideTip(); setFolderCollapsed.mutate({ id: f.id, collapsed: !f.collapsed }); }}
                       onMouseEnter={(e) => showTip(e, f.name)} onMouseLeave={hideTip}
                       onFocus={(e) => showTip(e, f.name)} onBlur={hideTip}
-                      className="focus-ring-inset no-hover-tint flex h-8 min-h-0 w-12 items-center justify-center rounded-xl text-[var(--faint)] transition-colors duration-200 hover:bg-[var(--hover)] hover:text-[var(--text)]">
+                      className="focus-ring-inset no-hover-tint flex h-8 min-h-0 w-12 shrink-0 items-center justify-center rounded-xl text-[var(--faint)] transition-colors duration-200 hover:bg-[var(--hover)] hover:text-[var(--text)]">
                       {f.collapsed ? <Folder size={17} aria-hidden="true" /> : <FolderOpen size={17} aria-hidden="true" />}
                     </button>
                     {!f.collapsed && membersInFolder(f.id).map(railBot)}
@@ -3583,21 +3587,29 @@ export function App() {
               </>
             )
         )}
+      </div>
+      {/* Room 固定区：钉在 Bot 滚动区下方不被挤走；房间多时区内自己滚动，
+          最高占栏高 45%，Bot 区至少留一半。 */}
+      <div className="flex max-h-[45%] w-full shrink-0 flex-col items-center">
         <div className="my-2 h-px w-8 shrink-0 bg-[var(--border-strong)]" aria-hidden="true" />
         {railSectionHead("Room", roomSectionOpen, () => setRoomSectionOpen((v) => !v))}
-        {roomSectionOpen && data.rooms.map((room) => {
-          const selected = selSource === "room" && activeRoom?.id === room.id;
-          return (
-            <button key={room.id} type="button" aria-current={selected || undefined}
-              aria-label={`进入房间 ${room.name}`}
-              onClick={() => { hideTip(); enterRoom(room); }}
-              onMouseEnter={(e) => showTip(e, room.name)} onMouseLeave={hideTip}
-              onFocus={(e) => showTip(e, room.name)} onBlur={hideTip}
-              className={`${railBtnCls} ${selected ? "bg-[var(--surface-alt)]" : "hover:bg-[var(--hover)]"}`}>
-              <RoomAvatar members={roomMemberList(room)} size={36} />
-            </button>
-          );
-        })}
+        {roomSectionOpen && (
+          <div className="slim-scroll flex min-h-0 w-full flex-col items-center overflow-x-hidden overflow-y-auto pb-1" onScroll={hideTip}>
+            {data.rooms.map((room) => {
+              const selected = selSource === "room" && activeRoom?.id === room.id;
+              return (
+                <button key={room.id} type="button" aria-current={selected || undefined}
+                  aria-label={`进入房间 ${room.name}`}
+                  onClick={() => { hideTip(); enterRoom(room); }}
+                  onMouseEnter={(e) => showTip(e, room.name)} onMouseLeave={hideTip}
+                  onFocus={(e) => showTip(e, room.name)} onBlur={hideTip}
+                  className={`${railBtnCls} ${selected ? "bg-[var(--surface-alt)]" : "hover:bg-[var(--hover)]"}`}>
+                  <RoomAvatar members={roomMemberList(room)} size={36} />
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
       {isOwner && (
       <button type="button" aria-label="打开设置" title="设置"
