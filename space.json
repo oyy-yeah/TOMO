@@ -1,0 +1,8 @@
+{
+  "description": "一个多智能体团队群聊空间：主人定目标派活，秘书 agent 拆分调度任务卡，成员 agent 分工执行，用户之后接入厂商 AI 和本地 AI。",
+  "entry": "client/dist/index.html",
+  "name": "TOMO",
+  "platformVersion": 33,
+  "runtime": "typescript",
+  "slug": "ai-team-tuan-dui-qun-liao"
+}

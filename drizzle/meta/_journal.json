@@ -1,0 +1,125 @@
+{
+  "version": "7",
+  "dialect": "sqlite",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "6",
+      "when": 1798164117429,
+      "tag": "0001_initial",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1798164117429,
+      "tag": "0002_ai_team_tables",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1798164752499,
+      "tag": "0003_orca_projects_and_agent_types",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1798164843886,
+      "tag": "0004_classify_seeded_work_agents",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1798180748271,
+      "tag": "0005_bot_folders_conversations_avatars",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1798204071089,
+      "tag": "0006_brand_avatars_and_drop_task_labels",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1798204568872,
+      "tag": "0007_clear_chat_history",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1798206376624,
+      "tag": "0008_message_attachments",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1798207421654,
+      "tag": "0009_rooms_multi_group_chat",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1798208645363,
+      "tag": "0010_dedupe_blank_conversations",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1798213556672,
+      "tag": "0011_message_pagination_indexes",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1798215121511,
+      "tag": "0012_settings_prefs_persistence",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1798215576631,
+      "tag": "0013_member_usage_tokens",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "6",
+      "when": 1798216272608,
+      "tag": "0014_bot_folders_cleanup_legacy_presets",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "6",
+      "when": 1798268082709,
+      "tag": "0015_conversation_owner_scope",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "6",
+      "when": 1798268351185,
+      "tag": "0016_member_persona_settings",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "6",
+      "when": 1798268717720,
+      "tag": "0017_member_quota_state",
+      "breakpoints": true
+    }
+  ]
+}
