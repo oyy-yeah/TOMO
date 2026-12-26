@@ -37,8 +37,8 @@ python windows/make-icon.py
 dotnet publish windows/TOMO/TOMO.csproj -c Release -r win-x64 `
   --self-contained true -p:PublishSingleFile=true `
   -p:IncludeNativeLibrariesForSelfExtract=true -o windows/publish
-# 打 EXE 安装包（需要 Inno Setup 6）
-ISCC /DMyAppVersion=0.1.0 windows\installer\TOMO.iss
+# 打 EXE 安装包（需要 NSIS 3）
+makensis /DVERSION=0.1.0 windows\installer\TOMO.nsi
 # 产物：dist\TOMO-Setup-v0.1.0.exe
 ```
 

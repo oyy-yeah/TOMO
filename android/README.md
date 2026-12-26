@@ -35,6 +35,13 @@
 注意：同版本号重复触发会覆盖该 Release 的安装包（versionCode 不变，
 用户感知不到升级），所以发版前务必先升版本号。
 
+首次启用（一次性）：Muse 的 GitHub 集成没有 workflows 权限，
+`.github/workflows/apps-release.yml` 需仓库主人手动建一次——
+在 GitHub 网页打开仓库 → Add file → Create new file，
+文件名填 `.github/workflows/apps-release.yml`，
+内容复制仓库里的 `docs/apps-release-workflow.yml`，提交即可。
+之后每次发版全自动，不用再碰。
+
 ## 签名密钥（一次性配置，务必做）
 
 安卓靠签名认「同一个 App 的新版」。没配正式密钥时 CI 用临时 debug 签名，
@@ -45,6 +52,7 @@
 ```bash
 keytool -genkeypair -v -keystore tomo-release.keystore -alias tomo \
   -keyalg RSA -keysize 2048 -validity 10000
+# 注意：store 密码与 key 密码设成同一个（PKCS12 格式要求，否则签名工具读不出 key）
 base64 -w0 tomo-release.keystore   # 输出填到下面的 Secret
 ```
 
