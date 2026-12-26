@@ -217,12 +217,38 @@ input[type="range"].setting-range {
 /* 界面缩放：transform scale 整体缩放（头像/图标等固定像素元素一起缩放，
  * 不依赖 zoom 在 webview 的支持）；宽高除以缩放比，视觉尺寸仍等于可视区 */
 .app-root {
+  /* fixed 钉在 visualViewport 上：iOS 键盘弹起会把页面上推（offsetTop>0），
+   * 根容器跟着 offsetTop 走，底部（输入栏）才紧贴键盘上沿，不留空隙；
+   * 弹窗/抽屉等 app-fixed 是根容器子层，top 归零即可同理贴齐。 */
+  position: fixed;
+  top: var(--app-top, 0px);
+  left: 0;
   width: calc(100% / var(--ui-scale, 1));
   height: calc(var(--app-h, 100dvh) / var(--ui-scale, 1));
   transform: scale(var(--ui-scale, 1));
   transform-origin: top left;
 }
-.app-fixed { top: calc(var(--app-top, 0px) / var(--ui-scale, 1)); height: calc(var(--app-h, 100dvh) / var(--ui-scale, 1)); }
+.app-fixed { top: 0; height: calc(var(--app-h, 100dvh) / var(--ui-scale, 1)); }
+
+/* 键盘弹起（html[data-kb="open"]，App 的键盘管理器写入）：键盘盖住
+ * Home 指示条区，底部安全区留白收掉，输入栏/弹窗底边紧靠键盘；
+ * 只保留 offset 本身的间距。短弹窗改底部 sheet 坐在键盘上，
+ * 不再把输入框留在屏幕顶部远离键盘。 */
+html[data-kb="open"] .pb-safe { padding-bottom: 0; }
+html[data-kb="open"] .pb-safe-offset-3 { padding-bottom: 0.75rem; }
+html[data-kb="open"] .pb-safe-offset-4 { padding-bottom: 1rem; }
+html[data-kb="open"] .pb-safe-offset-5 { padding-bottom: 1.25rem; }
+html[data-kb="open"] .pb-safe-offset-6 { padding-bottom: 1.5rem; }
+@media (max-width: 1023px) {
+  html[data-kb="open"] .modal-wrap { align-items: flex-end; }
+  html[data-kb="open"] .modal-panel {
+    height: auto;
+    max-height: 100%;
+    border-radius: 20px 20px 0 0;
+  }
+  /* 浏览器原生聚焦滚动也留边距，不把输入框贴到键盘/顶栏边上 */
+  input, textarea, select { scroll-margin-top: 16px; scroll-margin-bottom: 16px; }
+}
 /* 文档不橡皮筋：移动端在抽屉列表里滑到头若把手势链给整页，
  * 整页拖动会让抽屉跟着下移、露出上方聊天标签页，看起来像滑动方向反了。
  * 只锁 overscroll 不锁 overflow：根容器高度含外壳偏移，overflow:hidden

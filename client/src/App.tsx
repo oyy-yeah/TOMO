@@ -956,12 +956,7 @@ function AuthPage({ onDone, onClose }: { onDone: () => void; onClose?: () => voi
   const [inviteCode, setInviteCode] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  /* 键盘避让：--app-h 随 visualViewport 收缩后页面可滚动，再把聚焦的
-   * 输入框滚到可视区中部，避免被键盘或页脚遮住（等键盘动画起步再滚） */
-  const scrollFieldIntoView = (e: { currentTarget: HTMLElement }) => {
-    const el = e.currentTarget;
-    window.setTimeout(() => el.scrollIntoView({ block: "center", behavior: "smooth" }), 280);
-  };
+  /* 键盘避让走全站键盘管理器：输入框带 data-kb center 标记，聚焦滚到可视区中部 */
   const submit = async () => {
     if (busy) return;
     setError("");
@@ -1015,7 +1010,7 @@ function AuthPage({ onDone, onClose }: { onDone: () => void; onClose?: () => voi
               <input id="auth-invite" aria-label="邀请码" value={inviteCode} autoComplete="off"
                 autoCapitalize="characters" autoCorrect="off" spellCheck={false} enterKeyHint="next"
                 placeholder="TOMO-XXXX-XXXX-XXXX" {...FIELDS.authRegister.inviteCode}
-                onFocus={scrollFieldIntoView}
+                data-kb="center"
                 onChange={(e) => setInviteCode(e.target.value)} className={`${authInputCls} mono tracking-wide`} />
             </div>
           )}
@@ -1026,7 +1021,7 @@ function AuthPage({ onDone, onClose }: { onDone: () => void; onClose?: () => voi
             <input id="auth-username" aria-label="用户名" value={username} autoComplete="username"
               autoCapitalize="none" autoCorrect="off" spellCheck={false} enterKeyHint="next"
               placeholder="用户名" {...FIELDS.authRegister.username}
-              onFocus={scrollFieldIntoView}
+              data-kb="center"
               onChange={(e) => setUsername(e.target.value)} className={authInputCls} />
           </div>
           {tab === "register" && (
@@ -1036,7 +1031,7 @@ function AuthPage({ onDone, onClose }: { onDone: () => void; onClose?: () => voi
               </label>
               <input id="auth-nickname" aria-label="昵称" value={displayName} autoComplete="nickname"
                 enterKeyHint="next" placeholder="昵称" {...FIELDS.authRegister.displayName}
-                onFocus={scrollFieldIntoView}
+                data-kb="center"
                 onChange={(e) => setDisplayName(e.target.value)} className={authInputCls} />
             </div>
           )}
@@ -1049,7 +1044,7 @@ function AuthPage({ onDone, onClose }: { onDone: () => void; onClose?: () => voi
                 autoComplete={tab === "login" ? "current-password" : "new-password"}
                 autoCapitalize="none" autoCorrect="off" spellCheck={false} enterKeyHint="done"
                 placeholder="密码" {...FIELDS.authRegister.password}
-                onFocus={scrollFieldIntoView}
+                data-kb="center"
                 onChange={(e) => setPassword(e.target.value)} className={`${authInputCls} pr-12`} />
               <button type="button" aria-label={showPassword ? "隐藏密码" : "显示密码"}
                 aria-pressed={showPassword} onClick={() => setShowPassword((v) => !v)}
@@ -1703,19 +1698,103 @@ export function App() {
     mq.addEventListener("change", onChange);
     return () => mq.removeEventListener("change", onChange);
   }, []);
-  /* 键盘避让：visualViewport 高度写入 --app-h（iOS 键盘不缩 dvh，
-   * 只缩 visualViewport），根容器/抽屉/弹窗/sheet 同步收缩不被遮挡 */
+  /* 键盘避让（全站）：visualViewport 高度/偏移写入 --app-h/--app-top
+   * （iOS 键盘不缩 dvh，只缩 visualViewport 并上推页面），根容器 fixed
+   * 跟着走，输入栏/抽屉/弹窗底边紧贴键盘上沿。键盘开合写
+   * html[data-kb]，theme.css 据此收底部安全区留白、短弹窗变底部 sheet。
+   * 聚焦任何文本框后，等键盘动画走完把被键盘挡住的框滚到键盘上方，
+   * 不用用户自己下拉找（聊天输入栏底锚定，天然贴键盘，不参与滚动；
+   * 登录页 data-kb="center" 滚到可视区中部，提交按钮不被挤出）。 */
   useEffect(() => {
     const vv = window.visualViewport;
-    if (!vv) return;
+    const narrowMq = window.matchMedia("(max-width: 1023px)");
+    const isEditable = (el: EventTarget | null): el is HTMLElement => {
+      if (!(el instanceof HTMLElement)) return false;
+      if (el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) return true;
+      if (el instanceof HTMLInputElement) {
+        return !["file", "range", "checkbox", "radio", "hidden", "button", "submit", "reset", "image", "color"].includes(el.type);
+      }
+      return el.isContentEditable;
+    };
+    let focused: HTMLElement | null = null;
+    /* Android resizes-content 时 innerHeight 本身收缩，靠与无键盘基线比；
+     * 宽度变化（旋转）重置基线。iOS 靠 innerHeight 与 visualViewport 差。 */
+    let baseW = window.innerWidth;
+    let baseH = window.innerHeight;
+    const reveal = (el: HTMLElement) => {
+      if (!narrowMq.matches || document.activeElement !== el) return;
+      if (el.closest(".composer-shell")) return;
+      if (el.dataset.kb === "center") {
+        el.scrollIntoView({ block: "center", behavior: "smooth" });
+        return;
+      }
+      const vh = vv?.height ?? window.innerHeight;
+      const rect = el.getBoundingClientRect();
+      const margin = 14;
+      let delta = 0;
+      if (rect.bottom > vh - margin) delta = rect.bottom - (vh - margin);
+      else if (rect.top < 10) delta = rect.top - 10;
+      if (Math.abs(delta) < 4) return;
+      /* rect 是缩放后坐标，scrollTop 是未缩放坐标，按界面缩放换算 */
+      const scale = el.offsetHeight > 0 ? rect.height / el.offsetHeight : 1;
+      let node: HTMLElement | null = el.parentElement;
+      while (node && node !== document.body) {
+        const oy = getComputedStyle(node).overflowY;
+        if ((oy === "auto" || oy === "scroll") && node.scrollHeight > node.clientHeight + 1) break;
+        node = node.parentElement;
+      }
+      const top = delta / (scale || 1);
+      if (node && node !== document.body) node.scrollBy({ top, behavior: "smooth" });
+      else window.scrollBy({ top, behavior: "smooth" });
+    };
+    let revealTimer: number | null = null;
+    const scheduleReveal = (el: HTMLElement, delays: number[]) => {
+      for (const d of delays) window.setTimeout(() => reveal(el), d);
+    };
     const update = () => {
-      document.documentElement.style.setProperty("--app-h", `${vv.height}px`);
-      document.documentElement.style.setProperty("--app-top", `${vv.offsetTop}px`);
+      if (window.innerWidth !== baseW) { baseW = window.innerWidth; baseH = window.innerHeight; }
+      else if (!focused) baseH = Math.max(baseH, window.innerHeight);
+      if (vv && vv.scale <= 1.01) {
+        document.documentElement.style.setProperty("--app-h", `${vv.height}px`);
+        document.documentElement.style.setProperty("--app-top", `${vv.offsetTop}px`);
+      }
+      const kbOpen = narrowMq.matches && focused !== null && (
+        (vv ? window.innerHeight - vv.height - vv.offsetTop > 80 : false)
+        || baseH - window.innerHeight > 120
+      );
+      if (kbOpen) document.documentElement.dataset.kb = "open";
+      else delete document.documentElement.dataset.kb;
+      if (focused && narrowMq.matches) {
+        if (revealTimer !== null) window.clearTimeout(revealTimer);
+        const el = focused;
+        revealTimer = window.setTimeout(() => reveal(el), 90);
+      }
+    };
+    const onFocusIn = (e: FocusEvent) => {
+      if (!isEditable(e.target)) return;
+      focused = e.target;
+      update();
+      scheduleReveal(focused, [120, 340, 620]);
+    };
+    const onFocusOut = (e: FocusEvent) => {
+      if (isEditable(e.relatedTarget)) return;
+      focused = null;
+      window.setTimeout(update, 260);
     };
     update();
-    vv.addEventListener("resize", update);
-    vv.addEventListener("scroll", update);
-    return () => { vv.removeEventListener("resize", update); vv.removeEventListener("scroll", update); };
+    vv?.addEventListener("resize", update);
+    vv?.addEventListener("scroll", update);
+    window.addEventListener("resize", update);
+    document.addEventListener("focusin", onFocusIn);
+    document.addEventListener("focusout", onFocusOut);
+    return () => {
+      vv?.removeEventListener("resize", update);
+      vv?.removeEventListener("scroll", update);
+      window.removeEventListener("resize", update);
+      document.removeEventListener("focusin", onFocusIn);
+      document.removeEventListener("focusout", onFocusOut);
+      delete document.documentElement.dataset.kb;
+    };
   }, []);
   /* 移动端打字时收起底部用量栏：输入框聚焦即隐藏，键盘上方不再夹一条余额栏；
    * 失焦延迟恢复，避免点发送/切页签时布局先跳动导致点偏 */
@@ -3861,7 +3940,7 @@ export function App() {
             <div className="relative mx-auto max-w-3xl pb-1 md:pb-3">
               {(slashOpen || mentionCandidates.length > 0) && (
                 <div data-composer-pop onContextMenu={(e) => e.preventDefault()} className={isNarrow
-                  ? "anim-sheet composer-sheet composer-pop slim-scroll absolute bottom-full left-0 z-20 mb-2 max-h-[calc(55dvh/var(--ui-scale,1))] w-max min-w-[min(200px,68%)] max-w-[68%] overflow-y-auto rounded-3xl border border-[var(--border-strong)] bg-[var(--panel-2)] p-1.5 shadow-[var(--shadow-pop)]"
+                  ? "anim-sheet composer-sheet composer-pop slim-scroll absolute bottom-full left-0 z-20 mb-2 max-h-[calc(var(--app-h,100dvh)*0.55/var(--ui-scale,1))] w-max min-w-[min(200px,68%)] max-w-[68%] overflow-y-auto rounded-3xl border border-[var(--border-strong)] bg-[var(--panel-2)] p-1.5 shadow-[var(--shadow-pop)]"
                   : "anim-pop composer-pop absolute bottom-full left-0 z-10 mb-2 w-72 max-w-full rounded-2xl border border-[var(--border-strong)] bg-[var(--panel-2)] p-1.5 shadow-[var(--shadow-pop)]"} role="menu"
                   aria-label={slashOpen ? "命令提示" : "选择要 @ 的成员"}>
                   {slashOpen
@@ -3926,7 +4005,7 @@ export function App() {
                   <div data-composer-pop onContextMenu={(e) => e.preventDefault()} className={isNarrow
                     ? composerPop === "effort"
                       ? "anim-sheet composer-sheet composer-pop absolute right-0 bottom-full z-20 mb-2 w-[248px] max-w-[68%] touch-none rounded-3xl border border-[var(--border-strong)] bg-[var(--panel-2)] shadow-[var(--shadow-pop)]"
-                      : "anim-sheet composer-sheet composer-pop slim-scroll absolute right-[60px] bottom-full z-20 mb-2 max-h-[calc(55dvh/var(--ui-scale,1))] w-max min-w-[min(180px,68%)] max-w-[68%] overflow-y-auto rounded-3xl border border-[var(--border-strong)] bg-[var(--panel-2)] shadow-[var(--shadow-pop)]"
+                      : "anim-sheet composer-sheet composer-pop slim-scroll absolute right-[60px] bottom-full z-20 mb-2 max-h-[calc(var(--app-h,100dvh)*0.55/var(--ui-scale,1))] w-max min-w-[min(180px,68%)] max-w-[68%] overflow-y-auto rounded-3xl border border-[var(--border-strong)] bg-[var(--panel-2)] shadow-[var(--shadow-pop)]"
                     : composerPop === "effort"
                       ? "anim-pop-r composer-pop absolute right-0 bottom-full z-20 mb-2 w-[272px] max-w-[calc((100vw-2rem)/var(--ui-scale,1))] rounded-2xl border border-[var(--border-strong)] bg-[var(--panel-2)] shadow-[var(--shadow-pop)]"
                       : "anim-pop-r composer-pop slim-scroll absolute right-0 bottom-full z-20 mb-2 max-h-[calc(60dvh/var(--ui-scale,1))] w-max min-w-[240px] max-w-[min(340px,calc((100vw-2rem)/var(--ui-scale,1)))] overflow-y-auto rounded-2xl border border-[var(--border-strong)] bg-[var(--panel-2)] shadow-[var(--shadow-pop)]"}
@@ -4448,7 +4527,7 @@ export function App() {
                     </button>
                   </span>
                 </div>
-                <ul className="slim-scroll max-h-[calc(50dvh/var(--ui-scale,1))] overflow-y-auto pb-1.5">
+                <ul className="slim-scroll max-h-[calc(var(--app-h,100dvh)*0.5/var(--ui-scale,1))] overflow-y-auto pb-1.5">
                   {data.members.filter(isBot).map((m) => {
                     const info = usageById.get(m.id);
                     const expanded = usageExpandedId === m.id;
@@ -4877,9 +4956,9 @@ function Modal({ title, onClose, onDismiss, children, wide = false, autoFocusFie
     };
   }, []);
   return (
-    <div className="app-fixed fixed inset-x-0 z-50 flex items-stretch justify-center md:items-center" role="dialog" aria-modal="true" aria-label={title}>
+    <div className="modal-wrap app-fixed fixed inset-x-0 z-50 flex items-stretch justify-center md:items-center" role="dialog" aria-modal="true" aria-label={title}>
       <button type="button" aria-label="关闭弹窗" className="anim-fade absolute inset-0 bg-[var(--scrim-strong)] backdrop-blur-[3px]" onClick={() => (onDismiss ?? onClose)()} />
-      <div ref={panelRef} tabIndex={-1} className={`anim-sheet slim-scroll relative h-full w-full overflow-y-auto outline-none bg-[var(--panel-2)] px-5 pt-safe-offset-5 pb-safe-offset-5 shadow-[var(--shadow-modal)] md:h-auto md:max-h-[calc(92dvh/var(--ui-scale,1))] md:rounded-2xl md:border md:border-[var(--border)] md:p-5 ${wide ? "md:w-[min(920px,calc(100vw-3rem))] md:max-w-[920px] md:p-7" : "md:max-w-md"}`}>
+      <div ref={panelRef} tabIndex={-1} className={`modal-panel anim-sheet slim-scroll relative h-full w-full overflow-y-auto outline-none bg-[var(--panel-2)] px-5 pt-safe-offset-5 pb-safe-offset-5 shadow-[var(--shadow-modal)] md:h-auto md:max-h-[calc(92dvh/var(--ui-scale,1))] md:rounded-2xl md:border md:border-[var(--border)] md:p-5 ${wide ? "md:w-[min(920px,calc(100vw-3rem))] md:max-w-[920px] md:p-7" : "md:max-w-md"}`}>
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-[15px] font-semibold text-[var(--text)]">{title}</h2>
           <button type="button" aria-label="关闭" onClick={onClose}
@@ -4921,8 +5000,10 @@ function SimpleSelect<T extends string>({ ariaLabel, value, options, onChange, p
     if (!open) {
       const r = triggerRef.current?.getBoundingClientRect();
       if (r) {
-        const needed = Math.min(window.innerHeight * 0.5, options.length * 38 + 16);
-        setDropUp(window.innerHeight - r.bottom < needed && r.top > window.innerHeight - r.bottom);
+        /* 键盘弹起时按 visualViewport 高度算，弹层不展开到键盘后面 */
+        const vh = window.visualViewport?.height ?? window.innerHeight;
+        const needed = Math.min(vh * 0.5, options.length * 38 + 16);
+        setDropUp(vh - r.bottom < needed && r.top > vh - r.bottom);
       }
     }
     setOpen((v) => !v);
@@ -4972,7 +5053,7 @@ function SimpleSelect<T extends string>({ ariaLabel, value, options, onChange, p
       </button>
       {open && (
         <div role="listbox" aria-label={ariaLabel}
-          className={`${dropUp ? "anim-pop bottom-full mb-1.5" : "anim-pop-tl top-full mt-1.5"} slim-scroll absolute right-0 left-0 z-30 max-h-[calc(50dvh/var(--ui-scale,1))] overflow-y-auto rounded-2xl border border-[var(--border-strong)] bg-[var(--panel-2)] p-1.5 shadow-[var(--shadow-pop)]`}>
+          className={`${dropUp ? "anim-pop bottom-full mb-1.5" : "anim-pop-tl top-full mt-1.5"} slim-scroll absolute right-0 left-0 z-30 max-h-[calc(var(--app-h,100dvh)*0.5/var(--ui-scale,1))] overflow-y-auto rounded-2xl border border-[var(--border-strong)] bg-[var(--panel-2)] p-1.5 shadow-[var(--shadow-pop)]`}>
           {options.map((o, i) => {
             const active = o.value === value;
             return (
