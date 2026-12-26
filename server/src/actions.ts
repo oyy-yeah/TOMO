@@ -3047,8 +3047,9 @@ export const Actions = {
     response: z.object({ ok: z.boolean(), seeded: z.number() }),
     async handler(ctx, args) {
       const idn = await resolveIdentity(ctx, args.sessionToken);
-      // 协作者不能种子；主人/管理员可，部署脚本（无身份）仅在表空时可
-      if (idn.kind === "muse-collaborator") return { ok: false, seeded: 0 };
+      // 只给管理员（Muse 主人/注册管理员）：独立部署首批码走服务端环境变量
+      // 种子（standalone 启动时注入哈希），未登录访客绝不能自种 admin 码接管
+      if (!idn.isAdmin) return { ok: false, seeded: 0 };
       const db = ctx.db<typeof schema>();
       const [existing] = await db.select({ n: count() }).from(schema.inviteCodes);
       if (Number(existing?.n ?? 0) > 0) return { ok: true, seeded: 0 };

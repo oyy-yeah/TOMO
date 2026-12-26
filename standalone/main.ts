@@ -345,6 +345,43 @@ async function serveStatic(pathname: string): Promise<Response> {
   return new Response("TOMO client not built", { status: 404 });
 }
 
+/** cookie 会话 -> 工作区 scope；无效/过期/停用返回 null。 */
+async function sessionScope(req: Request): Promise<string | null> {
+  const token = parseCookies(req)[COOKIE_NAME];
+  if (!token) return null;
+  try {
+    const { sql } = await import("drizzle-orm");
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+    const tokenHash = [...new Uint8Array(digest)]
+      .map((b) => b.toString(16).padStart(2, "0")).join("");
+    const rows = await db.all(sql`
+      SELECT u.id AS id, u.disabled AS disabled, s.expires_at AS expires_at
+      FROM auth_sessions s JOIN auth_users u ON u.id = s.user_id
+      WHERE s.token_hash = ${tokenHash} LIMIT 1`);
+    const row = rows[0];
+    if (!row || row.disabled === true || row.disabled === 1) return null;
+    const expires = row.expires_at instanceof Date
+      ? row.expires_at.getTime() : Number(row.expires_at);
+    if (!Number.isFinite(expires) || expires <= Date.now()) return null;
+    return `user:${row.id}`;
+  } catch { return null; }
+}
+
+/** blob key 是否属于该工作区：成员头像或该 scope 消息的附件。 */
+async function blobBelongsToScope(key: string, scope: string): Promise<boolean> {
+  try {
+    const { sql } = await import("drizzle-orm");
+    const avatar = await db.all(sql`
+      SELECT id FROM members WHERE owner_key = ${scope} AND avatar_blob_key = ${key} LIMIT 1`);
+    if (avatar.length > 0) return true;
+    const pattern = `%${key.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+    const att = await db.all(sql`
+      SELECT id FROM messages WHERE owner_key = ${scope}
+        AND attachments LIKE ${pattern} ESCAPE '\\' LIMIT 1`);
+    return att.length > 0;
+  } catch { return false; }
+}
+
 await mkdir(BLOB_DIR, { recursive: true });
 await initDatabase();
 
@@ -359,6 +396,11 @@ Bun.serve({
     if (url.pathname === "/actions" && req.method === "POST") return handleAction(req);
     if (url.pathname.startsWith("/blobs/")) {
       const key = url.pathname.slice("/blobs/".length).split("/").map(decodeURIComponent).join("/");
+      // 头像/附件是账号私有数据：必须登录，且 key 须属于该账号工作区
+      const scope = await sessionScope(req);
+      if (!scope || !(await blobBelongsToScope(key, scope))) {
+        return new Response("not found", { status: 404 });
+      }
       const head = await blobs.head(key);
       if (!head) return new Response("not found", { status: 404 });
       return new Response(Bun.file(blobPath(key)), {
