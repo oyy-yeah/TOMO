@@ -49,3 +49,24 @@ Thumbs.db
 *.log
 
 standalone/dist/
+
+# ---- Android ----
+# 签名密钥：绝不提交（CI 用 GitHub Secrets 注入，见 android/README.md）
+*.keystore
+*.jks
+keystore.properties
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.apk
+*.aab
+
+# ---- Windows ----
+windows/**/bin/
+windows/**/obj/
+windows/publish/
+windows/TOMO/icon.ico
+dist/
+*.exe
+*.msi

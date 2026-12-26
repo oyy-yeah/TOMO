@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 默认服务器目前是 http（IP 直连、无域名证书），且用户可在 App 内改成自建的
+     http 服务器，所以暂时允许明文。服务器换上域名 + HTTPS 后，把这里改成
+     cleartextTrafficPermitted="false" 并发新版 APK。 -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

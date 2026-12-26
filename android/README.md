@@ -1,0 +1,90 @@
+# TOMO Android（原生 App）
+
+原生界面直连 TOMO 服务器 API（不是网页套壳）：登录/注册（邀请码）、bot 管理
+（预设、拉取模型、测试连接）、房间、单聊/群聊、@所有bot、图片附件、推理强度、
+本地 Ollama 直连、额度查询、管理员生成邀请码。账号与数据在服务端，
+与网页版、Windows 版同一套。
+
+下载安装包：[GitHub Releases](https://github.com/oyy-yeah/TOMO/releases)
+里的 `TOMO-vX.Y.Z.apk`（安卓 8.0+，通用包）。
+
+## 版本管理（后续维护先看这段）
+
+**不会堆很多安装包。** 规则是：
+
+- **一个版本 = 一个 Release = 一个 APK + 一个 Windows EXE。** 安卓壳没有原生库，
+  通用包适配所有机型，不分 arm/x86、不分渠道。旧版本 Release 留着可回滚，
+  最新版标 Latest，用户永远下最新那个。
+- **版本号只有一个来源**：仓库根 `app-version.properties`，安卓/Windows 共用。
+  - `VERSION_NAME` 给人看（语义化版本，如 `0.2.0`），Release 标签就是 `v0.2.0`。
+  - `VERSION_CODE` 给安卓看的整数，**每发一个 APK 必须比上一个大**（+1 即可），
+    否则用户覆盖升级装不上。
+- **签名必须始终同一把钥匙**（见下）。换签名 = 用户必须卸载重装。
+- 原生 App 的界面功能更新要发新版；服务端/网页版更新不影响 App，
+  账号、bot、聊天记录都在服务器上，换设备登录即同步。
+
+## 发新版（维护者）
+
+1. 改 `app-version.properties`：`VERSION_NAME` 升版，`VERSION_CODE` +1。
+2. 提交并推到 `main`（改了 `android/`、`windows/` 或版本文件会自动触发），
+   或打标签 `v<VERSION_NAME>` 推送，或在 GitHub Actions 页手动 Run workflow
+   「Apps Release」。
+3. GitHub Actions 云端同时打安卓 APK 与 Windows EXE，自动创建/更新对应 Release，
+   附 SHA-256 校验文件。本地不需要装 Android Studio / Visual Studio。
+
+注意：同版本号重复触发会覆盖该 Release 的安装包（versionCode 不变，
+用户感知不到升级），所以发版前务必先升版本号。
+
+## 签名密钥（一次性配置，务必做）
+
+安卓靠签名认「同一个 App 的新版」。没配正式密钥时 CI 用临时 debug 签名，
+每次都不一样，用户覆盖升级会失败、只能卸载重装。
+
+维护者本地生成一把密钥（只生成一次，丢了就再也发不了可覆盖升级的包，务必备份）：
+
+```bash
+keytool -genkeypair -v -keystore tomo-release.keystore -alias tomo \
+  -keyalg RSA -keysize 2048 -validity 10000
+base64 -w0 tomo-release.keystore   # 输出填到下面的 Secret
+```
+
+然后在 GitHub 仓库 Settings → Secrets and variables → Actions 添加：
+
+| Secret | 内容 |
+|---|---|
+| `ANDROID_KEYSTORE_BASE64` | keystore 文件的 base64 |
+| `ANDROID_KEYSTORE_PASSWORD` | keystore 密码 |
+| `ANDROID_KEY_ALIAS` | `tomo` |
+| `ANDROID_KEY_PASSWORD` | key 密码 |
+
+keystore 文件和密码**绝不提交到仓库**（`.gitignore` 已排除 `*.keystore`）。
+配好后下一次打包自动用正式签名；从 debug 签名版升到正式签名版需卸载重装一次，
+之后都可覆盖升级。
+
+## 本地打包（可选）
+
+需要 JDK 17 + Android SDK（platform 35）+ Gradle 8.9：
+
+```bash
+cd android
+gradle assembleRelease
+# 产物：app/build/outputs/apk/release/app-release.apk
+# 换默认服务器：TOMO_SERVER_URL=https://你的域名/tomo/ gradle assembleRelease
+# 正式签名：再设 ANDROID_KEYSTORE_PATH / ANDROID_KEYSTORE_PASSWORD /
+#           ANDROID_KEY_ALIAS / ANDROID_KEY_PASSWORD 四个环境变量
+```
+
+没有 Gradle wrapper 是刻意的：仓库只存文本文件，CI 用固定版本 Gradle 打包；
+用 Android Studio 打开 `android/` 时它会提示生成 wrapper，生成了可以提交。
+
+## 行为说明
+
+- 默认服务器 `http://115.29.166.209/tomo/`，登录页可改成自建服务器地址
+  （存本机，清除 App 数据恢复默认并需重新登录）。
+- 会话 token 存 App 私有存储，30 天有效；退出登录即注销。
+- 本地 Ollama：App 直连 `localhost:11434`——安卓上 localhost 是手机本身，
+  手机上没跑 Ollama 就连不上（Windows 版连电脑本机 Ollama 是正常用法）。
+- 默认服务器目前是 http 明文（IP 直连无证书），登录信息传输未加密；
+  服务器换域名 + HTTPS 后改默认地址与 `res/xml/network_security_config.xml`
+  （关明文）并发新版。
+- 消息为原生文本渲染（Markdown 不排版，长按复制）；头像/附件图从服务器拉取。

@@ -1,0 +1,57 @@
+plugins {
+    id "com.android.application"
+}
+
+// 版本唯一来源：仓库根 app-version.properties（安卓/Windows 共用，发新版改那里）
+def versionProps = new Properties()
+file("../../app-version.properties").withInputStream { versionProps.load(it) }
+
+// 默认服务器地址：打包时可用环境变量 TOMO_SERVER_URL 覆盖（如自建服务器的域名）
+def serverUrl = System.getenv("TOMO_SERVER_URL") ?: "http://115.29.166.209/tomo/"
+
+// 正式签名：CI 里由 GitHub Secrets 注入（ANDROID_KEYSTORE_PATH 等，见 android/README.md）。
+// 没配密钥时退回 debug 签名，保证任何人 fork 后都能打出能装的包；
+// 但 debug 签名每次 CI 都不同，覆盖升级会失败，所以正式发布务必配好密钥。
+def keystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
+def hasReleaseKey = keystorePath != null && file(keystorePath).exists()
+
+android {
+    namespace "io.github.oyyyeah.tomo"
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "io.github.oyyyeah.tomo"
+        minSdk 26
+        targetSdk 35
+        versionCode versionProps["VERSION_CODE"].toInteger()
+        versionName versionProps["VERSION_NAME"]
+        buildConfigField "String", "SERVER_URL", "\"${serverUrl}\""
+    }
+
+    signingConfigs {
+        if (hasReleaseKey) {
+            release {
+                storeFile file(keystorePath)
+                storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("ANDROID_KEY_ALIAS") ?: "tomo"
+                keyPassword System.getenv("ANDROID_KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig hasReleaseKey ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

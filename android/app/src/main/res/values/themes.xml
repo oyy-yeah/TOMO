@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 无标题栏深色主题，与 TOMO 网页暗色底一致，启动不闪白 -->
+    <style name="Theme.TOMO" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/tomo_bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
+</resources>

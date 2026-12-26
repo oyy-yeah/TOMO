@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- TOMO Windows 原生桌面版：WinForms 原生界面直连 TOMO 服务器 API。
+       版本由 CI 从仓库根 app-version.properties 传入（-p:Version=），
+       与安卓版同版本号、同一个 GitHub Release。 -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>TOMO</AssemblyName>
+    <RootNamespace>TOMO</RootNamespace>
+    <Version>0.1.0</Version>
+    <!-- 允许在非 Windows 机器上编译检查（CI 打包仍在 windows-latest） -->
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <!-- icon.ico 由 CI 的 windows/make-icon.py 生成（珍珠轨道），仓库不存二进制 -->
+    <ApplicationIcon Condition="Exists('icon.ico')">icon.ico</ApplicationIcon>
+  </PropertyGroup>
+
+</Project>

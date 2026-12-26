@@ -52,6 +52,10 @@ Dockerfile              独立部署镜像（app + Postgres + 可选 Caddy）
 docker-compose.yml      独立部署编排
 Caddyfile               反向代理 + 自动 HTTPS（--profile caddy）
 .env.example            环境变量模板（复制为 .env 填，勿提交）
+android/                安卓原生 App（直连服务器 API，见 android/README.md）
+windows/                Windows 原生桌面版 + EXE 安装包（见 windows/README.md）
+app-version.properties  原生 App 版本号（安卓/Windows 共用）
+.github/workflows/      APK + EXE 云端打包并发布到 Releases
 ```
 
 ## 小白教程：从零到聊上
@@ -197,6 +201,28 @@ printf %s 'TOMO-XXXX-XXXX-XXXX' | sha256sum   # 得到哈希
 数据都在 Docker 卷里：`tomo-postgres`（账号/bot/Key/聊天）和 `tomo-blobs`
 （头像/附件图）。备份就是备份这两个卷。`.env` 里是真实密码和邀请码哈希，
 已被 `.gitignore` 排除，**绝不要提交到仓库**。
+
+## 原生 App（安卓 APK / Windows EXE 下载）
+
+安卓和 Windows 都有原生 App（不是网页套壳），直连 TOMO 服务器，
+登录/注册、bot、房间、聊天与网页版同一套账号数据：
+
+1. 打开 [Releases](https://github.com/oyy-yeah/TOMO/releases)，下载最新版：
+   - 安卓：`TOMO-vX.Y.Z.apk`（安卓 8.0+，通用包），安装时允许「安装未知应用」。
+   - Windows：`TOMO-Setup-vX.Y.Z.exe`（Win10/11 64 位，免装 .NET），
+     SmartScreen 提示时点「更多信息 → 仍要运行」。
+2. 打开登录即可；没账号凭邀请码注册，向管理员要。
+
+说明：
+
+- 一个版本一个 Release（APK + EXE 各一个），下最新版即可；账号、bot、
+  聊天记录都在服务器上，换设备登录即同步。
+- 自建 TOMO 的：登录页把服务器地址改成自己的服务器。
+- 默认服务器目前是 http 明文连接，登录信息传输未加密；介意的话自建 HTTPS 服务器再在 App 里改地址。
+- iOS 没有安装包（苹果不允许侧载），iPhone 用浏览器打开网页版，可「添加到主屏幕」。
+
+维护者发版、版本管理与安卓签名配置见 [android/README.md](android/README.md)，
+Windows 构建见 [windows/README.md](windows/README.md)。
 
 ## 常见问题
 

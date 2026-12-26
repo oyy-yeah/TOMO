@@ -1,0 +1,5 @@
+// TOMO Android 原生 App：原生界面直连 TOMO 服务器 API（登录注册/bot/房间/聊天）。
+// 数据与账号在服务端，与网页版/Windows 版同一套；界面功能更新需发新版 APK。
+plugins {
+    id "com.android.application" version "8.7.3" apply false
+}
