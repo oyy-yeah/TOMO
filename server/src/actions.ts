@@ -1,5 +1,5 @@
 import { defineAction, z, type ActionsModule, type Ctx } from "@hatch/space-sdk";
-import { and, asc, count, desc, eq, gte, inArray, isNull, lt, ne, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, lt, ne, sql } from "drizzle-orm";
 import * as schema from "./schema";
 
 const memberSchema = z.object({
@@ -325,13 +325,18 @@ const prefsSchema = z.object({
 });
 type Prefs = z.infer<typeof prefsSchema>;
 
-const DEFAULT_MEMBERS = [
-  { name: "主人", role: "老板", description: "发起聊天", kind: "owner" as const, agentType: "manual" as const, accessType: "manual" as const, connectionStatus: "manual" as const, presence: "online" as const, sortOrder: 0 },
-  { name: "秘书", role: "聊天", description: "聊天", kind: "secretary" as const, agentType: "chat" as const, accessType: "vendor" as const, connectionStatus: "pending" as const, presence: "standby" as const, sortOrder: 1 },
-  { name: "组长", role: "执行", description: "工作 agent", kind: "member" as const, agentType: "work" as const, accessType: "manual" as const, connectionStatus: "pending" as const, presence: "standby" as const, sortOrder: 2 },
-  { name: "审查席", role: "审查", description: "审查挑刺 · 风险复核", kind: "member" as const, agentType: "chat" as const, accessType: "local" as const, connectionStatus: "pending" as const, presence: "standby" as const, sortOrder: 3 },
-  { name: "工程师", role: "工程", description: "写代码 · 查问题", kind: "member" as const, agentType: "work" as const, accessType: "manual" as const, connectionStatus: "pending" as const, presence: "standby" as const, sortOrder: 4 },
-];
+/* 旧版种子默认成员（主人/秘书/组长/审查席/工程师）已取消：新用户注册后是
+ * 空工作区，bot 与房间都自己按需添加，不再预置。此表只用来识别存量注册
+ * 账号里「从未动过」的旧默认成员并清理（精确匹配 + 零配置才删，见
+ * cleanupLegacyDefaults）；用户已配置/改过的同名 bot 不受影响。 */
+const LEGACY_DEFAULT_MEMBERS = [
+  { name: "主人", role: "老板", description: "发起聊天", kind: "owner", agentType: "manual", accessType: "manual" },
+  { name: "秘书", role: "聊天", description: "聊天", kind: "secretary", agentType: "chat", accessType: "vendor" },
+  { name: "组长", role: "执行", description: "工作 agent", kind: "member", agentType: "work", accessType: "manual" },
+  { name: "审查席", role: "审查", description: "审查挑刺 · 风险复核", kind: "member", agentType: "chat", accessType: "local" },
+  { name: "工程师", role: "工程", description: "写代码 · 查问题", kind: "member", agentType: "work", accessType: "manual" },
+] as const;
+const LEGACY_DEFAULT_ROOM_NAME = "团队群聊";
 
 type MemberRow = typeof schema.members.$inferSelect;
 type MessageRow = typeof schema.messages.$inferSelect;
@@ -393,64 +398,115 @@ function parseMemberIds(raw: string): number[] {
   } catch { return []; }
 }
 
-/** 首个房间承接原团队群聊：无房间时建「团队群聊」（全员参与），旧群聊消息归入它，历史不丢。 */
-async function ensureRooms(ctx: Ctx, idn: Identity): Promise<RoomRow[]> {
+/** 房间列表（只读）：不再自动建「团队群聊」，删空就是空，用户自己新建。 */
+async function loadRooms(ctx: Ctx, idn: Identity): Promise<RoomRow[]> {
   const db = ctx.db<typeof schema>();
-  const existing = await db.select().from(schema.rooms)
+  return db.select().from(schema.rooms)
     .where(eq(schema.rooms.ownerKey, idn.scope))
     .orderBy(asc(schema.rooms.sortOrder), asc(schema.rooms.id));
-  if (existing.length > 0) return existing;
-  const memberRows = await db.select().from(schema.members)
-    .where(eq(schema.members.ownerKey, idn.scope))
-    .orderBy(asc(schema.members.sortOrder), asc(schema.members.id));
-  // 未配置好的 bot 不能接入房间：首个房间只放已配置的 bot
-  const memberIds = memberRows
-    .filter((m) => (m.kind !== "owner" || m.agentType === "chat") && botConfigured(m))
-    .map((m) => m.id);
-  const [room] = await db.insert(schema.rooms).values({
-    ownerKey: idn.scope, name: "团队群聊", memberIds: JSON.stringify(memberIds), sortOrder: 0,
-  }).returning();
-  if (!room) return [];
-  await db.update(schema.messages).set({ roomId: room.id })
-    .where(and(eq(schema.messages.ownerKey, idn.scope),
-      isNull(schema.messages.conversationId), isNull(schema.messages.roomId)));
-  return [room];
 }
 
-/* 种子检查进程内只跑一次：成员/房间建好后不会再变空（删房间至少留一个、
- * 清空聊天不动成员房间），之后每个 action 不再白查两遍库。 */
-const seedPromises = new Map<string, Promise<void>>();
-function ensureSeed(ctx: Ctx, idn: Identity): Promise<void> {
+/* 工作区准备进程内每 scope 只跑一次：新用户空工作区什么都不种；
+ * 存量注册账号清理旧默认 bot/房间（见下）。Muse 主人/协作者空间不动，
+ * 主人的真实 bot 与房间原样保留。 */
+const workspacePromises = new Map<string, Promise<void>>();
+function prepareWorkspace(ctx: Ctx, idn: Identity): Promise<void> {
   if (idn.kind === "guest") return Promise.resolve();
-  let promise = seedPromises.get(idn.scope);
+  let promise = workspacePromises.get(idn.scope);
   if (!promise) {
-    promise = doEnsureSeed(ctx, idn).catch((e) => { seedPromises.delete(idn.scope); throw e; });
-    seedPromises.set(idn.scope, promise);
+    promise = cleanupLegacyDefaults(ctx, idn)
+      .catch((e) => { workspacePromises.delete(idn.scope); throw e; });
+    workspacePromises.set(idn.scope, promise);
   }
   return promise;
 }
-async function doEnsureSeed(ctx: Ctx, idn: Identity) {
+
+/** 成员是否「从未动过的旧默认」：与旧种子逐字段一致，且零配置
+ * （无 endpoint/模型/Key/命令/头像/性格设定/文件夹/用量）。 */
+function isPristineLegacyDefault(m: MemberRow): boolean {
+  const spec = LEGACY_DEFAULT_MEMBERS.find((d) => d.name === m.name);
+  if (!spec) return false;
+  return m.role === spec.role && m.description === spec.description
+    && m.kind === spec.kind && m.agentType === spec.agentType
+    && m.accessType === spec.accessType
+    && !m.endpoint && !m.model && !m.apiKey && !m.command && !m.workdir
+    && !m.accessNote && !m.personaPreset && !m.speakingStyle && !m.personaCustom
+    && !m.workDuties && !m.workStyle && !m.workCustom
+    && !m.avatarEmoji && !m.avatarColor && !m.avatarBlobKey
+    && !m.quotaState && m.folderId === null && m.usagePercent === null;
+}
+
+/** 清理存量注册账号的旧默认 bot 与默认房间，只删没动过的：
+ * - 至少 2 个未动过的旧默认成员同时存在才判定为旧种子残留并删除
+ *   （用户自己新建的同名 bot 凑不出逐字段一致的两个，不会误删；
+ *   已配置/改名/换头像的默认 bot 保留）；
+ * - 默认房间「团队群聊」：成员只剩被删默认（或为空）且只有系统消息时删；
+ *   用户在里面聊过天或加了自己的 bot 就保留；
+ * - 工作区已无成员时，孤零零的默认房间同样删。
+ * 清理后无残留，后续进程重启再跑也是空操作。 */
+async function cleanupLegacyDefaults(ctx: Ctx, idn: Identity): Promise<void> {
+  if (idn.kind !== "auth-user") return;
   const db = ctx.db<typeof schema>();
-  const existing = await db.select().from(schema.members)
-    .where(eq(schema.members.ownerKey, idn.scope)).limit(1);
-  if (existing.length === 0) {
-    for (const m of DEFAULT_MEMBERS) {
-      await db.insert(schema.members).values({ ...m, ownerKey: idn.scope });
-    }
-    const [room] = await ensureRooms(ctx, idn);
-    const sys = [
-      "房间已建好。在这里和各个 AI 聊，不用再开其他浏览器。",
-      "点「添加 bot」从预设库选一个 AI，baseURL 和模型已预填，只填 API Key 就能真实聊天；填完可先「测试连接」。",
-      "点左侧 bot 进入单聊；房间里 @ 谁，谁回复。没配置好的 bot 不能加入房间，配好后在房间编辑里加进来。",
-    ];
-    for (const content of sys) {
-      await db.insert(schema.messages).values({
-        ownerKey: idn.scope, senderName: "系统", kind: "system", content, roomId: room?.id ?? null,
-      });
-    }
-    return;
+  const memberRows = await db.select().from(schema.members)
+    .where(eq(schema.members.ownerKey, idn.scope));
+  const pristine = memberRows.filter(isPristineLegacyDefault);
+  const deleteMembers = pristine.length >= 2 ? pristine : [];
+  const deleteIds = new Set(deleteMembers.map((m) => m.id));
+
+  const roomRows = await loadRooms(ctx, idn);
+  const deleteRoomIds: number[] = [];
+  for (const room of roomRows) {
+    if (room.name !== LEGACY_DEFAULT_ROOM_NAME) continue;
+    const ids = parseMemberIds(room.memberIds);
+    const onlyDeletedOrGone = ids.every((id) =>
+      deleteIds.has(id) || !memberRows.some((m) => m.id === id));
+    if (!onlyDeletedOrGone) continue;
+    if (deleteMembers.length === 0 && memberRows.length > 0) continue;
+    const [real] = await db.select({ n: count() }).from(schema.messages)
+      .where(and(eq(schema.messages.roomId, room.id),
+        ne(schema.messages.kind, "system")));
+    if (Number(real?.n ?? 0) === 0) deleteRoomIds.push(room.id);
   }
-  await ensureRooms(ctx, idn);
+  if (deleteMembers.length === 0 && deleteRoomIds.length === 0) return;
+
+  for (const roomId of deleteRoomIds) {
+    await db.delete(schema.messages).where(eq(schema.messages.roomId, roomId));
+    await db.delete(schema.rooms).where(and(
+      eq(schema.rooms.id, roomId), eq(schema.rooms.ownerKey, idn.scope)));
+  }
+  if (deleteMembers.length > 0) {
+    const ids = [...deleteIds];
+    const convs = await db.select({ id: schema.conversations.id })
+      .from(schema.conversations)
+      .where(and(eq(schema.conversations.ownerKey, idn.scope),
+        inArray(schema.conversations.memberId, ids)));
+    for (const conv of convs) {
+      await db.delete(schema.messages).where(eq(schema.messages.conversationId, conv.id));
+      await db.delete(schema.conversations).where(eq(schema.conversations.id, conv.id));
+    }
+    // 保留房间里这些默认成员的历史消息只断开 sender 关联，署名还在
+    await db.update(schema.messages).set({ senderId: null })
+      .where(and(eq(schema.messages.ownerKey, idn.scope),
+        inArray(schema.messages.senderId, ids)));
+    await db.update(schema.tasks).set({ assigneeId: null })
+      .where(inArray(schema.tasks.assigneeId, ids));
+    await db.delete(schema.memberUsage)
+      .where(inArray(schema.memberUsage.memberId, ids));
+    await db.delete(schema.members).where(and(
+      eq(schema.members.ownerKey, idn.scope), inArray(schema.members.id, ids)));
+    // 同步移出保留下来的房间
+    for (const room of roomRows) {
+      if (deleteRoomIds.includes(room.id)) continue;
+      const roomIds = parseMemberIds(room.memberIds);
+      if (roomIds.some((id) => deleteIds.has(id))) {
+        await db.update(schema.rooms).set({
+          memberIds: JSON.stringify(roomIds.filter((id) => !deleteIds.has(id))),
+          updatedAt: new Date(),
+        }).where(eq(schema.rooms.id, room.id));
+      }
+    }
+  }
+  ctx.invalidateQueries();
 }
 
 /** blob 已被删/丢失时返回 null 回退默认头像，不让整页 getState 500 打不开 */
@@ -460,7 +516,7 @@ async function safeBlobUrl(ctx: Ctx, key: string): Promise<string | null> {
 }
 
 async function loadMeta(ctx: Ctx, idn: Identity): Promise<State> {
-  await ensureSeed(ctx, idn);
+  await prepareWorkspace(ctx, idn);
   const owner = idn.canConfig;
   const db = ctx.db<typeof schema>();
   const [memberRows, folderRows, roomRows, conversationRows] = await Promise.all([
@@ -1398,7 +1454,7 @@ export const Actions = {
     }),
     async handler(ctx, args): Promise<{ allowed: boolean; settings: Prefs | null; wallpaperImage: string }> {
       const idn = await resolveIdentity(ctx, args.sessionToken);
-      await ensureSeed(ctx, idn);
+      await prepareWorkspace(ctx, idn);
       // 个人设置/壁纸只给主人；协作者明确 allowed:false，用自己浏览器里的本地设置
       if (!idn.canConfig) return { allowed: false, settings: null, wallpaperImage: "" };
       const db = ctx.db<typeof schema>();
@@ -1422,7 +1478,7 @@ export const Actions = {
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const idn = await resolveIdentity(ctx, args.sessionToken);
       if (!idn.canConfig) return ownerOnly();
-      await ensureSeed(ctx, idn);
+      await prepareWorkspace(ctx, idn);
       const db = ctx.db<typeof schema>();
       const prefs = JSON.stringify(args.settings);
       if (idn.kind === "auth-user" && idn.userId !== null) {
@@ -1448,7 +1504,7 @@ export const Actions = {
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const idn = await resolveIdentity(ctx, args.sessionToken);
       if (!idn.canConfig) return ownerOnly();
-      await ensureSeed(ctx, idn);
+      await prepareWorkspace(ctx, idn);
       if (args.image && !/^data:image\/(jpeg|png|webp);base64,/.test(args.image)) {
         throw new Error("壁纸图片格式不对，换一张试试");
       }
@@ -1486,7 +1542,7 @@ export const Actions = {
       const idn = await resolveIdentity(ctx, args.sessionToken);
       // 余额只给主人；非主人明确 allowed:false + 空清单，不抛错刷 500
       if (!idn.canConfig) return { allowed: false, items: [] };
-      await ensureSeed(ctx, idn);
+      await prepareWorkspace(ctx, idn);
       const db = ctx.db<typeof schema>();
       const [memberRows, usageRows] = await Promise.all([
         db.select().from(schema.members).where(eq(schema.members.ownerKey, idn.scope))
@@ -1578,7 +1634,7 @@ export const Actions = {
     response: messagePageResponse,
     async handler(ctx, args) {
       const idn = await resolveIdentity(ctx, args.sessionToken);
-      await ensureSeed(ctx, idn);
+      await prepareWorkspace(ctx, idn);
       if (idn.kind === "guest") return { messages: [], hasMore: false };
       const db = ctx.db<typeof schema>();
       // 只能读自己工作区的单聊/房间；协作者只能读自己建的单聊，别人的按不存在处理
@@ -1611,7 +1667,7 @@ export const Actions = {
     }),
     async handler(ctx, args) {
       const idn = await resolveIdentity(ctx, args.sessionToken);
-      await ensureSeed(ctx, idn);
+      await prepareWorkspace(ctx, idn);
       const db = ctx.db<typeof schema>();
       // LIKE 通配符转义：用户搜 %/_ 就按字面搜
       const pattern = `%${args.query.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
@@ -1670,7 +1726,7 @@ export const Actions = {
     }),
     async handler(ctx, args) {
       const idn = await resolveIdentity(ctx, args.sessionToken);
-      await ensureSeed(ctx, idn);
+      await prepareWorkspace(ctx, idn);
       const db = ctx.db<typeof schema>();
       let tz = args.timeZone;
       try { new Intl.DateTimeFormat("en-CA", { timeZone: tz }); } catch { tz = "Asia/Shanghai"; }
@@ -1738,7 +1794,7 @@ export const Actions = {
       if (!idn.canConfig) {
         return { allowed: false, messages: 0, conversations: 0, rooms: 0, members: 0, attachments: 0, blobFiles: 0, blobBytes: 0 };
       }
-      await ensureSeed(ctx, idn);
+      await prepareWorkspace(ctx, idn);
       const db = ctx.db<typeof schema>();
       const countScoped = async (rows: Promise<{ n: number }[]>) => Number((await rows)[0]?.n ?? 0);
       const [messages, conversations, rooms, members] = await Promise.all([
@@ -1824,7 +1880,7 @@ export const Actions = {
     async handler(ctx, args) {
       const idn = await resolveIdentity(ctx, args.sessionToken);
       if (!idn.canConfig) return { ok: false, error: OWNER_ONLY_ERROR, deleted: 0 };
-      await ensureSeed(ctx, idn);
+      await prepareWorkspace(ctx, idn);
       const db = ctx.db<typeof schema>();
       const cutoff = Date.now() - args.days * 24 * 60 * 60 * 1000;
       // 每个会话/房间最近 50 条是保留集，其余且早于截止时间的才删。
@@ -1878,7 +1934,7 @@ export const Actions = {
     async handler(ctx, args): Promise<z.infer<typeof sendMessageResponse>> {
       const idn = await resolveIdentity(ctx, args.sessionToken);
       if (idn.kind === "guest") throw new Error(LOGIN_REQUIRED_ERROR);
-      await ensureSeed(ctx, idn);
+      await prepareWorkspace(ctx, idn);
       const db = ctx.db<typeof schema>();
       const memberRows = await db.select().from(schema.members)
         .where(eq(schema.members.ownerKey, idn.scope))
@@ -1892,7 +1948,7 @@ export const Actions = {
       // 房间：没传 roomId 时落到首个房间（旧客户端兼容）；传了就必须存在
       let room: RoomRow | undefined;
       if (!conv) {
-        const roomRows = await ensureRooms(ctx, idn);
+        const roomRows = await loadRooms(ctx, idn);
         room = args.roomId ? roomRows.find((r) => r.id === args.roomId) : roomRows[0];
         if (!room) throw new Error("房间不存在");
       }
@@ -2082,7 +2138,7 @@ export const Actions = {
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const idn = await resolveIdentity(ctx, args.sessionToken);
       if (!idn.canConfig) return ownerOnly();
-      await ensureSeed(ctx, idn);
+      await prepareWorkspace(ctx, idn);
       const db = ctx.db<typeof schema>();
       const [member] = await db.select().from(schema.members).where(and(eq(schema.members.id, args.memberId), eq(schema.members.ownerKey, idn.scope)));
       if (!member) throw new Error("成员不存在");
@@ -2095,7 +2151,7 @@ export const Actions = {
           .where(and(eq(schema.conversations.id, args.conversationId), eq(schema.conversations.ownerKey, idn.scope)));
         if (!conv || conv.memberId !== member.id) throw new Error("会话与该 bot 不对应");
       } else if (args.roomId) {
-        const roomRows = await ensureRooms(ctx, idn);
+        const roomRows = await loadRooms(ctx, idn);
         const room = roomRows.find((r) => r.id === args.roomId);
         if (!room || !parseMemberIds(room.memberIds).includes(member.id)) {
           throw new Error("房间不存在或该 bot 不在房间里");
@@ -2141,7 +2197,7 @@ export const Actions = {
     async handler(ctx, args) {
       const idn = await resolveIdentity(ctx, args.sessionToken);
       if (!idn.canConfig) return { ok: false, message: OWNER_ONLY_ERROR, latencyMs: null };
-      await ensureSeed(ctx, idn);
+      await prepareWorkspace(ctx, idn);
       let apiKey = args.apiKey;
       // 已保存的 bot 行 + 本次测试是否测的就是已保存配置（同源）：是才同步余额状态
       let savedRow: MemberRow | undefined;
@@ -2194,7 +2250,7 @@ export const Actions = {
     response: z.object({ ok: z.boolean(), models: z.array(z.string()), message: z.string() }),
     async handler(ctx, args) {
       const idn = await resolveIdentity(ctx, args.sessionToken);
-      await ensureSeed(ctx, idn);
+      await prepareWorkspace(ctx, idn);
       const db = ctx.db<typeof schema>();
       // 协作者只能按已保存配置拉聊天下拉的模型列表，不能带任意 endpoint/Key 让服务端代发请求
       if (!idn.canConfig && (args.endpoint || args.apiKey || !args.memberId)) {
@@ -2277,7 +2333,7 @@ export const Actions = {
     async handler(ctx, args) {
       const idn = await resolveIdentity(ctx, args.sessionToken);
       if (!idn.canConfig) return { id: -1, ok: false, error: OWNER_ONLY_ERROR };
-      await ensureSeed(ctx, idn); const db = ctx.db<typeof schema>();
+      await prepareWorkspace(ctx, idn); const db = ctx.db<typeof schema>();
       const existingRow = args.id
         ? (await db.select().from(schema.members).where(and(eq(schema.members.id, args.id), eq(schema.members.ownerKey, idn.scope))))[0]
         : undefined;
@@ -2347,7 +2403,7 @@ export const Actions = {
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const idn = await resolveIdentity(ctx, args.sessionToken);
       if (!idn.canConfig) return ownerOnly();
-      await ensureSeed(ctx, idn);
+      await prepareWorkspace(ctx, idn);
       const db = ctx.db<typeof schema>();
       const [member] = await db.select().from(schema.members).where(and(eq(schema.members.id, args.id), eq(schema.members.ownerKey, idn.scope)));
       if (!member) throw new Error("成员不存在");
@@ -2397,7 +2453,7 @@ export const Actions = {
     async handler(ctx, args) {
       const idn = await resolveIdentity(ctx, args.sessionToken);
       if (idn.kind === "guest") throw new Error(LOGIN_REQUIRED_ERROR);
-      await ensureSeed(ctx, idn); const db = ctx.db<typeof schema>();
+      await prepareWorkspace(ctx, idn); const db = ctx.db<typeof schema>();
       const [bot] = await db.select().from(schema.members).where(and(eq(schema.members.id, args.memberId), eq(schema.members.ownerKey, idn.scope)));
       if (!bot) throw new Error("成员不存在");
       if (bot.kind === "owner" && bot.agentType !== "chat") throw new Error("主人不能单聊，选一个 bot");
@@ -2437,7 +2493,7 @@ export const Actions = {
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const idn = await resolveIdentity(ctx, args.sessionToken);
       if (!idn.canUse) return useOnly();
-      await ensureSeed(ctx, idn);
+      await prepareWorkspace(ctx, idn);
       const db = ctx.db<typeof schema>();
       const [conv] = await db.select()
         .from(schema.conversations).where(and(eq(schema.conversations.id, args.id), eq(schema.conversations.ownerKey, idn.scope)));
@@ -2457,7 +2513,7 @@ export const Actions = {
     async handler(ctx, args) {
       const idn = await resolveIdentity(ctx, args.sessionToken);
       if (!idn.canUse) return { id: -1, ok: false, error: USE_ONLY_ERROR };
-      await ensureSeed(ctx, idn); const db = ctx.db<typeof schema>();
+      await prepareWorkspace(ctx, idn); const db = ctx.db<typeof schema>();
       const { validIds, names } = await validBotIds(ctx, args.memberIds, idn);
       const [roomCount] = await db.select({ n: count() }).from(schema.rooms)
         .where(eq(schema.rooms.ownerKey, idn.scope));
@@ -2486,7 +2542,7 @@ export const Actions = {
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const idn = await resolveIdentity(ctx, args.sessionToken);
       if (!idn.canUse) return useOnly();
-      await ensureSeed(ctx, idn);
+      await prepareWorkspace(ctx, idn);
       const db = ctx.db<typeof schema>();
       const [room] = await db.select().from(schema.rooms).where(and(eq(schema.rooms.id, args.id), eq(schema.rooms.ownerKey, idn.scope)));
       if (!room) throw new Error("房间不存在");
@@ -2504,19 +2560,16 @@ export const Actions = {
     },
   }),
   deleteRoom: defineAction({
-    description: "删除房间及其消息（至少保留一个房间）。",
+    description: "删除房间及其消息（可以删到一个不剩，房间按需新建）。",
     request: z.object({ ...sessionField, id: z.number().int() }), response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const idn = await resolveIdentity(ctx, args.sessionToken);
       if (!idn.canConfig) return ownerOnly();
-      await ensureSeed(ctx, idn);
+      await prepareWorkspace(ctx, idn);
       const db = ctx.db<typeof schema>();
-      const [roomCount] = await db.select({ n: count() }).from(schema.rooms)
-        .where(eq(schema.rooms.ownerKey, idn.scope));
       const [room] = await db.select({ id: schema.rooms.id })
         .from(schema.rooms).where(and(eq(schema.rooms.id, args.id), eq(schema.rooms.ownerKey, idn.scope)));
       if (!room) throw new Error("房间不存在");
-      if (Number(roomCount?.n ?? 0) <= 1) throw new Error("至少保留一个房间");
       const attRows = await db.select({ attachments: schema.messages.attachments })
         .from(schema.messages)
         .where(and(eq(schema.messages.roomId, args.id), ne(schema.messages.attachments, "[]")));
@@ -2535,7 +2588,7 @@ export const Actions = {
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const idn = await resolveIdentity(ctx, args.sessionToken);
       if (!idn.canUse) return useOnly();
-      await ensureSeed(ctx, idn); const db = ctx.db<typeof schema>();
+      await prepareWorkspace(ctx, idn); const db = ctx.db<typeof schema>();
       const layoutRows = await db.select({
         id: schema.members.id, sortOrder: schema.members.sortOrder, folderId: schema.members.folderId,
       }).from(schema.members).where(eq(schema.members.ownerKey, idn.scope));
@@ -2564,7 +2617,7 @@ export const Actions = {
     async handler(ctx, args) {
       const idn = await resolveIdentity(ctx, args.sessionToken);
       if (!idn.canUse) return { id: -1, ok: false, error: USE_ONLY_ERROR };
-      await ensureSeed(ctx, idn); const db = ctx.db<typeof schema>();
+      await prepareWorkspace(ctx, idn); const db = ctx.db<typeof schema>();
       const [top] = await db.select({ sortOrder: schema.folders.sortOrder })
         .from(schema.folders).where(eq(schema.folders.ownerKey, idn.scope))
         .orderBy(desc(schema.folders.sortOrder)).limit(1);
@@ -2585,7 +2638,7 @@ export const Actions = {
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const idn = await resolveIdentity(ctx, args.sessionToken);
       if (!idn.canUse) return useOnly();
-      await ensureSeed(ctx, idn); const db = ctx.db<typeof schema>();
+      await prepareWorkspace(ctx, idn); const db = ctx.db<typeof schema>();
       const [folder] = await db.select()
         .from(schema.folders).where(and(eq(schema.folders.id, args.id), eq(schema.folders.ownerKey, idn.scope)));
       if (!folder) throw new Error("文件夹不存在");
@@ -2603,7 +2656,7 @@ export const Actions = {
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const idn = await resolveIdentity(ctx, args.sessionToken);
       if (!idn.canConfig) return ownerOnly();
-      await ensureSeed(ctx, idn); const db = ctx.db<typeof schema>();
+      await prepareWorkspace(ctx, idn); const db = ctx.db<typeof schema>();
       const [folder] = await db.select({ id: schema.folders.id })
         .from(schema.folders).where(and(eq(schema.folders.id, args.id), eq(schema.folders.ownerKey, idn.scope)));
       if (!folder) throw new Error("文件夹不存在");
@@ -2619,7 +2672,7 @@ export const Actions = {
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const idn = await resolveIdentity(ctx, args.sessionToken);
       if (!idn.canConfig) return ownerOnly();
-      await ensureSeed(ctx, idn); const db = ctx.db<typeof schema>();
+      await prepareWorkspace(ctx, idn); const db = ctx.db<typeof schema>();
       const [folder] = await db.select({ id: schema.folders.id })
         .from(schema.folders).where(and(eq(schema.folders.id, args.id), eq(schema.folders.ownerKey, idn.scope)));
       if (!folder) throw new Error("文件夹不存在");
@@ -2638,7 +2691,7 @@ export const Actions = {
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const idn = await resolveIdentity(ctx, args.sessionToken);
       if (!idn.canUse) return useOnly();
-      await ensureSeed(ctx, idn); const db = ctx.db<typeof schema>();
+      await prepareWorkspace(ctx, idn); const db = ctx.db<typeof schema>();
       if (args.baseVersion) {
         const layoutRows = await db.select({
           id: schema.members.id, sortOrder: schema.members.sortOrder, folderId: schema.members.folderId,
@@ -2680,7 +2733,7 @@ export const Actions = {
       if (!PERSONA_IDS.includes(args.personaId)) {
         return { ok: false, error: "这个虚拟形象不存在，换一张选" };
       }
-      await ensureSeed(ctx, idn); const db = ctx.db<typeof schema>();
+      await prepareWorkspace(ctx, idn); const db = ctx.db<typeof schema>();
       const [member] = await db.select().from(schema.members)
         .where(and(eq(schema.members.id, args.memberId), eq(schema.members.ownerKey, idn.scope)));
       if (!member) throw new Error("成员不存在");
@@ -2704,7 +2757,7 @@ export const Actions = {
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const idn = await resolveIdentity(ctx, args.sessionToken);
       if (!idn.canConfig) return ownerOnly();
-      await ensureSeed(ctx, idn);
+      await prepareWorkspace(ctx, idn);
       const db = ctx.db<typeof schema>();
       const attRows = await db.select({ attachments: schema.messages.attachments })
         .from(schema.messages)
@@ -2721,7 +2774,7 @@ export const Actions = {
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const idn = await resolveIdentity(ctx, args.sessionToken);
       if (!idn.canConfig) return ownerOnly();
-      await ensureSeed(ctx, idn);
+      await prepareWorkspace(ctx, idn);
       const db = ctx.db<typeof schema>();
       const [conv] = await db.select({ id: schema.conversations.id })
         .from(schema.conversations).where(and(eq(schema.conversations.id, args.id), eq(schema.conversations.ownerKey, idn.scope)));
@@ -2813,7 +2866,7 @@ export const Actions = {
         return fail("注册失败（用户名可能刚被占用），换一个再试");
       }
       const sessionToken = await createSession(ctx, userId);
-      // 新用户工作区种子（默认 bot/房间）在首次 getState 时按 scope 建
+      // 新用户是空工作区：不种默认 bot/房间，用户自己按需添加
       return { ok: true, error: "", sessionToken, username, role: invite.role };
     },
   }),

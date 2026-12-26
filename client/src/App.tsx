@@ -3323,7 +3323,7 @@ export function App() {
                 </li>
               ))}
             </ul>
-          ) : <p className="px-3 py-1 text-[12px] text-[var(--faint)]">没有匹配的房间</p>
+          ) : <p className="px-3 py-1 text-[12px] text-[var(--faint)]">{query ? "没有匹配的房间" : canUse ? "还没有房间，点 + 新建" : "还没有房间"}</p>
         ))}
       </div>
       {isOwner && (
@@ -4140,7 +4140,9 @@ export function App() {
             style={{ background: wallpaperBackground, opacity: settings.wallpaperOpacity / 100, filter: settings.wallpaperBlur > 0 ? `blur(${settings.wallpaperBlur}px)` : undefined }} />
         </div>
       )}
-      <div className="relative z-10 flex min-h-0 flex-1 pt-safe pr-safe pl-safe">
+      {/* 移动端抽屉打开时主区抬到余额栏（z-20）之上：抽屉在主区容器内，
+          不抬层的话余额栏会压住抽屉底部，左栏「设置」被挡住点不到 */}
+      <div className={`relative ${isNarrow && (leftOpen || rightOpen === true || roomHistoryOpen) ? "z-30" : "z-10"} flex min-h-0 flex-1 pt-safe pr-safe pl-safe`}>
         {/* 输入栏弹层全屏遮罩：必须挂在这一层，不能放进 composerBlock——
          * 落地页 landing-composer 的入场动画 transform 会成为 fixed 的
          * containing block，把遮罩困在输入栏宽度内只盖下半截，上半屏
@@ -4351,9 +4353,25 @@ export function App() {
                   </div>
                 )}
                 {!messagesLoading && visibleMessages.length === 0 && visiblePending.length === 0 && (
-                  <p className="px-4 text-center text-[13px] text-[var(--faint)]">
-                    {activeTab === "none" ? "还没有 bot" : "还没有消息"}
-                  </p>
+                  activeTab === "none" ? (
+                    <div className="flex h-full flex-col items-center justify-center px-6 text-center">
+                      <p className="text-[17px] font-semibold tracking-tight text-[var(--text)]">还没有 bot</p>
+                      <p className="pt-1.5 max-w-[320px] text-[13px] leading-relaxed text-[var(--dim)]">
+                        {isOwner
+                          ? "从预设库选一个 AI，填上 API Key 就能聊；房间等需要群聊时再建。"
+                          : "等主人添加并配置好 bot，就能在这里聊天。"}
+                      </p>
+                      {isOwner && (
+                        <button type="button" aria-label="添加 bot"
+                          onClick={() => setMemberForm("new")}
+                          className="pressable focus-ring-inset mt-5 flex items-center gap-1.5 rounded-full bg-[var(--btn-bg)] px-4 py-2 text-[13px] font-medium text-[var(--btn-text)] transition-colors duration-200 hover:bg-[var(--btn-hover)]">
+                          <Plus size={15} aria-hidden="true" />添加 bot
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <p className="px-4 text-center text-[13px] text-[var(--faint)]">还没有消息</p>
+                  )
                 )}
               </div>
               {showJumpBottom && anchorId === null && (
@@ -4777,7 +4795,6 @@ export function App() {
         <RoomModal room={roomForm === "new" ? null : roomForm}
           members={data.members.filter(isBot)}
           canConfigure={isOwner}
-          canDelete={data.rooms.length > 1}
           saving={createRoom.isPending || updateRoom.isPending}
           onClose={() => setRoomForm(null)}
           onSave={async (name, memberIds) => {
@@ -5617,8 +5634,8 @@ function RenameConvModal({ conv, saving, onClose, onSave }: {
   );
 }
 
-function RoomModal({ room, members, canConfigure, canDelete, saving, onClose, onSave, onDelete }: {
-  room: Room | null; members: Member[]; canConfigure: boolean; canDelete: boolean; saving: boolean;
+function RoomModal({ room, members, canConfigure, saving, onClose, onSave, onDelete }: {
+  room: Room | null; members: Member[]; canConfigure: boolean; saving: boolean;
   onClose: () => void;
   onSave: (name: string, memberIds: number[]) => Promise<void>;
   onDelete?: () => Promise<void>;
@@ -5720,7 +5737,7 @@ function RoomModal({ room, members, canConfigure, canDelete, saving, onClose, on
           确认删除房间（含消息）
         </button>
       ) : (
-        <button type="button" onClick={() => canDelete ? setConfirmDelete(true) : setError("至少保留一个房间，这个不能删")}
+        <button type="button" onClick={() => setConfirmDelete(true)}
           className={deleteBtnCls}>
           <Trash2 size={15} />删除房间
         </button>
