@@ -6,7 +6,7 @@ import {
 } from "lucide-react";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
-import { api, type ApiResponse } from "./api";
+import { api, setSessionToken, type ApiResponse } from "./api";
 import { useSpaceViewer } from "@hatch/space-sdk/client";
 import { Markdown } from "./markdown";
 import deepseekIcon from "./assets/icons/deepseek-color.svg";
@@ -121,7 +121,7 @@ function readMetaCache(): State | undefined {
     // 旧缓存没有 folders/folderId，补默认值秒开，后台拉到新数据再覆盖
     return {
       ...v,
-      viewer: { isOwner: false, canUse: false, name: null },
+      viewer: { isOwner: false, canUse: false, name: null, mode: "guest" as const, username: null, isAdmin: false },
       folders: Array.isArray(v.folders) ? v.folders : [],
       members: v.members.map((m) => ({
         ...m, folderId: m.folderId ?? null,
@@ -137,7 +137,7 @@ function readMetaCache(): State | undefined {
 function writeMetaCache(meta: State) {
   schedulePersist(META_CACHE_KEY, JSON.stringify({
     ...meta,
-    viewer: { isOwner: false, canUse: false, name: null },
+    viewer: { isOwner: false, canUse: false, name: null, mode: "guest" as const, username: null, isAdmin: false },
     // 配置字段不落本地缓存（endpoint/命令/目录/说明/Key 存在标记），秒开靠 configured/missing
     members: meta.members.map((m) => ({
       ...m, avatarUrl: null, endpoint: "", command: "", workdir: "",
@@ -938,6 +938,294 @@ const MessageRow = memo(function MessageRow({ msg, sender, memberNames, fontSize
   && (prev.memberNames === next.memberNames
     || prev.memberNames.join("\u0000") === next.memberNames.join("\u0000")));
 
+
+/* ---------- 注册登录页（独立部署 AUTH_MODE=account）----------
+ * Muse 空间内凭运行时可信身份跳过本页；独立部署未登录（guest）才显示。
+ * 注册必须凭邀请码，不开放公开注册。登录/注册成功后会话 token 存
+ * cookie + localStorage，服务端只存其哈希。 */
+const authInputCls = "w-full rounded-xl border border-[var(--border)] bg-[var(--field-bg)] px-3.5 py-2.5 text-[14px] text-[var(--text)] outline-none placeholder:text-[var(--faint)] focus:border-[var(--border-strong)]";
+function AuthPage({ onDone, onClose }: { onDone: () => void; onClose?: () => void }) {
+  const [tab, setTab] = useState<"login" | "register">("login");
+  const [username, setUsername] = useState("");
+  const [displayName, setDisplayName] = useState("");
+  const [password, setPassword] = useState("");
+  const [inviteCode, setInviteCode] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const submit = async () => {
+    if (busy) return;
+    setError("");
+    if (!username.trim()) { setError("先填用户名"); return; }
+    if (!password) { setError("先填密码"); return; }
+    if (tab === "register") {
+      if (!inviteCode.trim()) { setError("注册需要邀请码，向管理员要一个"); return; }
+      if (password.length < 8) { setError("密码至少 8 位"); return; }
+    }
+    setBusy(true);
+    try {
+      const r = tab === "login"
+        ? await api.authLogin({ username: username.trim(), password })
+        : await api.authRegister({
+            username: username.trim(), displayName: displayName.trim(),
+            password, inviteCode: inviteCode.trim(),
+          });
+      if (!r.ok || !r.sessionToken) { setError(r.error || "没成功，再试一次"); return; }
+      setSessionToken(r.sessionToken);
+      onDone();
+    } catch (e) {
+      setError(localizeError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="app-root flex items-center justify-center bg-[var(--bg)] px-5 text-[var(--text)]">
+      <div className="w-full max-w-[360px]">
+        <p className="text-center text-[22px] font-semibold tracking-tight">TOMO</p>
+        <p className="mt-1 text-center text-[13px] text-[var(--dim)]">
+          {tab === "login" ? "登录后继续和你的 AI 聊天" : "凭邀请码注册，不开放公开注册"}
+        </p>
+        <div className="mt-6 flex rounded-xl bg-[var(--surface-alt)] p-1" role="tablist" aria-label="登录或注册">
+          {(["login", "register"] as const).map((t) => (
+            <button key={t} type="button" role="tab" aria-selected={tab === t}
+              aria-label={t === "login" ? "登录" : "注册"}
+              onClick={() => { setTab(t); setError(""); }}
+              className={`min-h-0 flex-1 rounded-lg py-2 text-[13px] font-medium transition-colors ${tab === t ? "bg-[var(--seg-thumb)] text-[var(--text)] shadow-[var(--shadow-tip)]" : "text-[var(--dim)]"}`}>
+              {t === "login" ? "登录" : "注册"}
+            </button>
+          ))}
+        </div>
+        <form className="mt-4 space-y-3" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+          {tab === "register" && (
+            <input aria-label="邀请码" value={inviteCode} autoComplete="off" autoCapitalize="characters"
+              placeholder="邀请码，如 TOMO-XXXX-XXXX-XXXX" {...FIELDS.authRegister.inviteCode}
+              onChange={(e) => setInviteCode(e.target.value)} className={`${authInputCls} mono`} />
+          )}
+          <input aria-label="用户名" value={username} autoComplete="username" autoCapitalize="none"
+            placeholder="用户名（小写字母、数字、_ . -）" {...FIELDS.authRegister.username}
+            onChange={(e) => setUsername(e.target.value)} className={authInputCls} />
+          {tab === "register" && (
+            <input aria-label="昵称" value={displayName} autoComplete="nickname"
+              placeholder="昵称（AI 会这样称呼你，可不填）" {...FIELDS.authRegister.displayName}
+              onChange={(e) => setDisplayName(e.target.value)} className={authInputCls} />
+          )}
+          <input aria-label="密码" type="password" value={password}
+            autoComplete={tab === "login" ? "current-password" : "new-password"}
+            placeholder={tab === "register" ? "密码（至少 8 位）" : "密码"} {...FIELDS.authRegister.password}
+            onChange={(e) => setPassword(e.target.value)} className={authInputCls} />
+          {error && <p role="alert" className="text-[13px] text-[var(--red)]">{error}</p>}
+          <button type="submit" disabled={busy}
+            aria-label={tab === "login" ? "登录 TOMO" : "凭邀请码注册并登录"}
+            className="pressable-soft w-full rounded-xl bg-[var(--btn-bg)] py-2.5 text-[14px] font-semibold text-[var(--btn-text)] transition-colors hover:bg-[var(--btn-hover)] disabled:opacity-50">
+            {busy ? "稍等…" : tab === "login" ? "登录" : "注册并登录"}
+          </button>
+        </form>
+        <p className="mt-4 text-center text-[12px] leading-relaxed text-[var(--faint)]">
+          没有邀请码？向管理员要一个。每个账号的数据互相隔离，bot 和 Key 只属于你自己。
+        </p>
+        {onClose && (
+          <button type="button" aria-label="关闭登录页预览" onClick={onClose}
+            className="mx-auto mt-3 block min-h-0 text-[13px] text-[var(--dim)] hover:text-[var(--text)]">
+            关闭预览
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* 设置里的账号与邀请码管理：管理员生成邀请码（明文只显示一次）、
+ * 查看/撤销邀请码、停用用户、重置密码；注册用户可改密码、退出登录。 */
+function AccountAdminPanel({ mode, username, isAdmin, onNotice, onPreviewAuth, onLoggedOut }: {
+  mode: string; username: string | null; isAdmin: boolean;
+  onNotice: (msg: string) => void; onPreviewAuth: () => void; onLoggedOut: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const [newCodes, setNewCodes] = useState<string[]>([]);
+  const [genCount, setGenCount] = useState(1);
+  const [genLabel, setGenLabel] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [curPw, setCurPw] = useState("");
+  const [newPw, setNewPw] = useState("");
+  const [resetFor, setResetFor] = useState<number | null>(null);
+  const [resetPw, setResetPw] = useState("");
+  const invites = useQuery({
+    queryKey: ["admin-invites"], queryFn: () => api.adminListInviteCodes({}),
+    enabled: isAdmin, staleTime: 10000,
+  });
+  const users = useQuery({
+    queryKey: ["admin-users"], queryFn: () => api.adminListUsers({}),
+    enabled: isAdmin, staleTime: 10000,
+  });
+  const refreshAdmin = () => {
+    void queryClient.invalidateQueries({ queryKey: ["admin-invites"] });
+    void queryClient.invalidateQueries({ queryKey: ["admin-users"] });
+  };
+  const generate = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const r = await api.adminCreateInviteCodes({
+        count: genCount, label: genLabel.trim(), role: "member", expiresInDays: 30,
+      });
+      if (!r.ok) { onNotice(r.error || "生成失败"); return; }
+      setNewCodes(r.codes.map((c) => c.code));
+      refreshAdmin();
+    } catch (e) { onNotice(localizeError(e)); } finally { setBusy(false); }
+  };
+  const copyText = async (text: string) => {
+    try { await navigator.clipboard.writeText(text); onNotice("已复制"); }
+    catch { onNotice("复制失败，长按选中手动复制"); }
+  };
+  const smallBtn = "pressable-soft min-h-0 shrink-0 rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-2.5 py-1 text-[12px] font-medium text-[var(--text)] hover:bg-[var(--surface-alt)] disabled:opacity-50";
+  return (
+    <div>
+      <p className="pt-3 pb-0.5 text-[12px] font-medium text-[var(--faint)]">账号与邀请码</p>
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2">
+        <span className="text-[13px] text-[var(--text)]">当前身份</span>
+        <span className="text-[12px] text-[var(--dim)]">
+          {mode === "muse-owner" ? "Muse 主人（跳过登录）"
+            : mode === "auth-user" ? `${username ?? ""}${isAdmin ? " · 管理员" : ""}`
+            : mode}
+        </span>
+      </div>
+      {isAdmin && (
+        <>
+          <div className="flex flex-wrap items-center gap-2 py-1.5">
+            <input aria-label="邀请码备注" value={genLabel} {...FIELDS.adminCreateInviteCodes.label} placeholder="备注（如给朋友的名字）"
+              onChange={(e) => setGenLabel(e.target.value)}
+              className="min-w-0 flex-1 rounded-lg border border-[var(--border)] bg-[var(--field-bg)] px-3 py-1.5 text-[13px] text-[var(--text)] outline-none placeholder:text-[var(--faint)]" />
+            <select aria-label="生成邀请码个数" value={genCount}
+              onChange={(e) => setGenCount(Number(e.target.value))}
+              className="rounded-lg border border-[var(--border)] bg-[var(--field-bg)] px-2 py-1.5 text-[13px] text-[var(--text)]">
+              {[1, 2, 3, 5, 10].map((n) => <option key={n} value={n}>{n} 个</option>)}
+            </select>
+            <button type="button" aria-label="生成邀请码" disabled={busy} onClick={() => void generate()}
+              className="pressable-soft min-h-0 shrink-0 rounded-lg bg-[var(--btn-bg)] px-3 py-1.5 text-[13px] font-semibold text-[var(--btn-text)] hover:bg-[var(--btn-hover)] disabled:opacity-50">
+              {busy ? "生成中…" : "生成邀请码"}
+            </button>
+          </div>
+          <p className="text-[12px] text-[var(--faint)]">一次性、30 天过期。明文只显示这一次，关掉就找不回来，马上复制发给朋友。</p>
+          {newCodes.length > 0 && (
+            <div className="mt-2 space-y-1.5 rounded-xl bg-[var(--surface-alt)] p-3">
+              {newCodes.map((code) => (
+                <div key={code} className="flex items-center justify-between gap-2">
+                  <code className="mono min-w-0 truncate text-[13px] text-[var(--text)]">{code}</code>
+                  <button type="button" aria-label={`复制邀请码 ${code}`} className={smallBtn}
+                    onClick={() => void copyText(code)}>复制</button>
+                </div>
+              ))}
+              <button type="button" aria-label="复制全部新邀请码" className={smallBtn}
+                onClick={() => void copyText(newCodes.join("\n"))}>复制全部</button>
+            </div>
+          )}
+          {invites.data?.ok && invites.data.invites.length > 0 && (
+            <div className="mt-2 space-y-1">
+              {invites.data.invites.slice(0, 10).map((inv) => {
+                const state = inv.revoked ? "已撤销"
+                  : inv.usedCount >= inv.maxUses ? `已用（${inv.usedBy || "—"}）`
+                  : inv.expiresAt && new Date(inv.expiresAt).getTime() <= Date.now() ? "已过期"
+                  : "可用";
+                return (
+                  <div key={inv.id} className="flex items-center justify-between gap-2 py-0.5 text-[12px]">
+                    <span className="min-w-0 truncate text-[var(--dim)]">
+                      #{inv.id} {inv.label || "无备注"}{inv.role === "admin" ? " · 管理员码" : ""} · {state}
+                    </span>
+                    {state === "可用" && (
+                      <button type="button" aria-label={`撤销邀请码 ${inv.id}`} className={`${smallBtn} text-[var(--red)]`}
+                        onClick={() => void api.adminRevokeInviteCode({ id: inv.id }).then(refreshAdmin)
+                          .catch((e: unknown) => onNotice(localizeError(e)))}>
+                        撤销
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          {users.data?.ok && users.data.users.length > 0 && (
+            <div className="mt-2 space-y-1">
+              <p className="text-[12px] font-medium text-[var(--faint)]">注册用户</p>
+              {users.data.users.map((u) => (
+                <div key={u.id} className="flex flex-wrap items-center justify-between gap-2 py-0.5 text-[12px]">
+                  <span className="min-w-0 truncate text-[var(--dim)]">
+                    {u.displayName}（{u.username}）{u.role === "admin" ? " · 管理员" : ""}{u.disabled ? " · 已停用" : ""}
+                  </span>
+                  <span className="flex shrink-0 gap-1.5">
+                    <button type="button" aria-label={`重置 ${u.username} 的密码`} className={smallBtn}
+                      onClick={() => { setResetFor(resetFor === u.id ? null : u.id); setResetPw(""); }}>
+                      重置密码
+                    </button>
+                    <button type="button" aria-label={`${u.disabled ? "恢复" : "停用"} ${u.username}`}
+                      className={`${smallBtn} ${u.disabled ? "" : "text-[var(--red)]"}`}
+                      onClick={() => void api.adminSetUserDisabled({ userId: u.id, disabled: !u.disabled })
+                        .then((r) => { if (!r.ok) onNotice(r.error); refreshAdmin(); })
+                        .catch((e: unknown) => onNotice(localizeError(e)))}>
+                      {u.disabled ? "恢复" : "停用"}
+                    </button>
+                  </span>
+                  {resetFor === u.id && (
+                    <span className="flex w-full items-center gap-1.5 pt-1">
+                      <input aria-label={`给 ${u.username} 的新密码`} type="password" value={resetPw}
+                        {...FIELDS.adminResetUserPassword.newPassword} placeholder="新密码（至少 8 位）" autoComplete="new-password"
+                        onChange={(e) => setResetPw(e.target.value)}
+                        className="min-w-0 flex-1 rounded-lg border border-[var(--border)] bg-[var(--field-bg)] px-3 py-1.5 text-[13px] text-[var(--text)] outline-none placeholder:text-[var(--faint)]" />
+                      <button type="button" aria-label="确认重置密码" className={smallBtn}
+                        onClick={() => void api.adminResetUserPassword({ userId: u.id, newPassword: resetPw })
+                          .then((r) => {
+                            onNotice(r.ok ? "密码已重置，对方需重新登录" : r.error);
+                            if (r.ok) { setResetFor(null); setResetPw(""); }
+                          })
+                          .catch((e: unknown) => onNotice(localizeError(e)))}>
+                        确认
+                      </button>
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+      {mode === "auth-user" && (
+        <>
+          <div className="flex flex-wrap items-center gap-2 py-1.5">
+            <input aria-label="当前密码" type="password" value={curPw} {...FIELDS.authChangePassword.currentPassword} placeholder="当前密码"
+              autoComplete="current-password" onChange={(e) => setCurPw(e.target.value)}
+              className="min-w-0 flex-1 rounded-lg border border-[var(--border)] bg-[var(--field-bg)] px-3 py-1.5 text-[13px] text-[var(--text)] outline-none placeholder:text-[var(--faint)]" />
+            <input aria-label="新密码" type="password" value={newPw} {...FIELDS.authChangePassword.newPassword} placeholder="新密码（至少 8 位）"
+              autoComplete="new-password" onChange={(e) => setNewPw(e.target.value)}
+              className="min-w-0 flex-1 rounded-lg border border-[var(--border)] bg-[var(--field-bg)] px-3 py-1.5 text-[13px] text-[var(--text)] outline-none placeholder:text-[var(--faint)]" />
+            <button type="button" aria-label="修改密码" className={smallBtn}
+              onClick={() => void api.authChangePassword({ currentPassword: curPw, newPassword: newPw })
+                .then((r) => {
+                  onNotice(r.ok ? "密码已修改，其他设备已退出" : r.error);
+                  if (r.ok) { setCurPw(""); setNewPw(""); }
+                })
+                .catch((e: unknown) => onNotice(localizeError(e)))}>
+              改密码
+            </button>
+          </div>
+          <button type="button" aria-label="退出登录"
+            className="pressable-soft mt-1 flex w-full items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--panel-2)] py-2.5 text-[13px] font-medium text-[var(--red)] hover:bg-[var(--surface-alt)]"
+            onClick={() => void api.authLogout({}).catch(() => undefined).then(() => {
+              setSessionToken("");
+              onLoggedOut();
+            })}>
+            退出登录
+          </button>
+        </>
+      )}
+      {mode === "muse-owner" && (
+        <button type="button" aria-label="预览登录注册页" onClick={onPreviewAuth}
+          className="pressable-soft mt-1 flex w-full items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--panel-2)] py-2.5 text-[13px] font-medium text-[var(--text)] hover:bg-[var(--surface-alt)]">
+          预览登录 / 注册页
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function App() {
   const queryClient = useQueryClient();
   /* 协作权限：身份以服务端 getState.viewer 为准、viewer hook 优先（加载更快）；
@@ -1104,6 +1392,7 @@ export function App() {
   };
   const [settings, setSettings] = useState<AppSettings>(loadSettings);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [authPreview, setAuthPreview] = useState(false);
   // 设置持久化：settingsRef 是最新值，改动即写本地缓存 + 防抖存服务端，关弹窗/切后台时立即 flush
   const settingsRef = useRef(settings);
   const settingsSaveTimer = useRef<number | undefined>(undefined);
@@ -1927,6 +2216,15 @@ export function App() {
       </div>
     </div>
   );
+  // 只认服务端新鲜返回的身份：本地缓存秒开时 viewer 是占位 guest，
+  // 不能据此把 Muse 主人挡在登录页（dataUpdatedAt=0 表示还没拉到服务端）
+  if (data?.viewer.mode === "guest" && state.dataUpdatedAt > 0) return (
+    <AuthPage onDone={() => {
+      try { localStorage.removeItem(META_CACHE_KEY); localStorage.removeItem(MSG_CACHE_KEY); } catch { /* 忽略 */ }
+      queryClient.clear();
+      void state.refetch();
+    }} />
+  );
   if (state.error || !data) return (
     <div className="app-root flex flex-col items-center justify-center gap-3 bg-[var(--bg)] px-6 text-center">
       <p className="text-[var(--text)]">没打开成功。</p>
@@ -1962,7 +2260,9 @@ export function App() {
     ? data.members.find((m) => m.id === Number(activeTab.slice(8)))
     : undefined;
   // 落地页问候文案（时段 + 随机轮换，见 greetingPools / greetingPick）
-  const greeting = landingBot ? greetingPools(settings.userName, landingBot.name) : null;
+  const greetingName = data.viewer.mode === "auth-user" && settings.userName === "你" && data.viewer.name
+    ? data.viewer.name : settings.userName;
+  const greeting = landingBot ? greetingPools(greetingName, landingBot.name) : null;
   const greetingTitle = greeting?.titles[greetingPick.titleIdx % greeting.titles.length] ?? "今天聊点什么？";
   const greetingSubtitle = greeting?.subtitles[greetingPick.subIdx % greeting.subtitles.length] ?? "";
   const activeConv = activeTab.startsWith("conv:") ? data.conversations.find((c) => c.id === Number(activeTab.slice(5))) : undefined;
@@ -4190,6 +4490,12 @@ export function App() {
           {tip.kbd && <span className="text-[11px] text-[var(--faint)]">{tip.kbd}</span>}
         </div>
       )}
+      {authPreview && (
+        <div className="app-fixed fixed inset-0 z-[70]">
+          <AuthPage onClose={() => setAuthPreview(false)}
+            onDone={() => { setAuthPreview(false); setNotice("已登录（预览）"); void state.refetch(); }} />
+        </div>
+      )}
       {settingsOpen && isOwner && (
         <Modal title="设置" autoFocusField={false}
           onClose={() => { flushSettingsSave(); setSettingsOpen(false); setConfirmClear(false); setConfirmPrune(false); }}
@@ -4317,6 +4623,16 @@ export function App() {
               { value: "16", label: "大" },
             ], (v) => updateSettings({ fontSize: Number(v) as AppSettings["fontSize"] })))}
           </div>
+          <AccountAdminPanel
+            mode={data.viewer.mode} username={data.viewer.username} isAdmin={data.viewer.isAdmin}
+            onNotice={setNotice}
+            onPreviewAuth={() => { setSettingsOpen(false); setAuthPreview(true); }}
+            onLoggedOut={() => {
+              setSettingsOpen(false);
+              try { localStorage.removeItem(META_CACHE_KEY); localStorage.removeItem(MSG_CACHE_KEY); } catch { /* 忽略 */ }
+              queryClient.clear();
+              void state.refetch();
+            }} />
           <p className="pt-3 pb-0.5 text-[12px] font-medium text-[var(--faint)]">存储</p>
           <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2.5">
             <span className="text-[13px] text-[var(--text)]">用量</span>

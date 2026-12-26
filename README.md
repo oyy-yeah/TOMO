@@ -13,7 +13,7 @@ TOMO 是一个 **Muse Space**（TypeScript 全栈应用：React 前端 + 服务�
 所以：
 
 - **想直接用（推荐）**：在 Muse 里打开已有的 TOMO；或者把本仓库地址发给 Muse，让它照着仓库代码为你建一个 TOMO Space。建好后按下面「填 API Key、加 bot」操作即可，不用装任何东西。
-- **想看代码 / 二次开发**：按下面克隆到本地看。普通电脑上 `bun install` 会卡在 `@hatch/space-sdk`（它不在公开 npm 上，由 Muse 运行时提供），这不是你操作错了；本地独立启动需要 Muse Space 环境。
+- **想看代码 / 二次开发**：按下面克隆到本地看。普通电脑上 `bun install` 会卡在 `@hatch/space-sdk`（它不在公开 npm 上，由 Muse 运行时提供），这不是你操作错了；本地独立启动走下面「独立部署（Docker）」。
 
 ## 克隆
 
@@ -44,9 +44,14 @@ client/src/markdown.tsx Markdown 渲染（代码块、表格、任务列表）
 client/src/theme.css    双主题（暗 / 亮）
 client/src/motion.css   动效
 server/src/actions.ts   服务端：聊天调用、余额查询、权限、存储
-server/src/schema.ts    数据库表结构
+server/src/schema.ts    数据库表结构（含账号/邀请码/会话表）
 drizzle/                数据库迁移
 space.json              Muse Space 元信息
+standalone/             独立部署运行时（Bun 服务端 + Postgres schema + SDK 替身）
+Dockerfile              独立部署镜像（app + Postgres + 可选 Caddy）
+docker-compose.yml      独立部署编排
+Caddyfile               反向代理 + 自动 HTTPS（--profile caddy）
+.env.example            环境变量模板（复制为 .env 填，勿提交）
 ```
 
 ## 小白教程：从零到聊上
@@ -118,6 +123,81 @@ bot 头像**变灰** = 明确余额不足 / 欠费（比如智谱报「余额不
 - **手机**：左上角按钮滑出 bot 列表，搜索在顶栏；输入框模型/推理菜单是底部弹层。
 - **分享给朋友**：协作者能聊天、拖动 bot、建房间、@所有bot，但改不了你的 API Key 配置，也看不到你的单聊记录和余额。
 
+## 注册登录与邀请码（给朋友用）
+
+TOMO 有两种用法，登录方式不一样：
+
+- **在 Muse 空间里用**：凭 Muse 的可信身份直接进，**不用注册登录**。主人是主人，分享给协作者后对方按使用权限聊天、拖动 bot、建房间，改不了你的 API Key 配置。
+- **独立部署到自己的服务器**（`AUTH_MODE=account`）：打开先是**登录 / 注册页**。注册**必须凭邀请码**，不开放公开注册——没有邀请码的人注册不了。
+
+### 管理员怎么发邀请码
+
+1. 打开 TOMO，左下角 **设置 → 账号与邀请码**。
+2. 填备注（比如朋友的名字），选个数，点 **生成邀请码**。
+3. 邀请码形如 `TOMO-XXXX-XXXX-XXXX`，**明文只显示这一次**，马上复制发给朋友。库里只存哈希，关掉页面就找不回来，丢了就重新生成。
+4. 邀请码**一次性、30 天过期**。发错了人可以在同一区域点 **撤销**。
+5. 朋友注册后会出现在 **注册用户** 列表里；忘密码可以帮他 **重置密码**，不想让他用了点 **停用**（他的登录立刻失效）。
+
+### 朋友怎么注册
+
+1. 打开 TOMO 地址，点 **注册** 页签。
+2. 填邀请码、用户名（小写字母/数字/`_ . -`）、昵称（AI 会这样称呼你）、密码（至少 8 位）。
+3. 点 **注册并登录**，直接进自己的 TOMO：自己加 bot、填自己的 API Key，数据和别人完全隔离，看不到管理员和其他人的 bot、Key 和聊天记录。
+4. 之后用用户名 + 密码登录即可，会话保持 30 天。改密码在 **设置 → 账号与邀请码**。
+
+安全说明：密码只存 PBKDF2 哈希，邀请码和会话 token 只存 SHA-256 哈希；登录/注册有失败限流，连续输错密码会锁定 15 分钟。邀请码明文不要发到公开群、不要写进代码或提交到仓库。
+
+## 独立部署（Docker，给朋友用）
+
+独立部署是真能跑的：`standalone/` 是独立服务端运行时（Bun + Postgres），
+同一套业务代码，构建时把 Muse 专属的 `@hatch/space-sdk` 与 SQLite schema
+换成独立替身和 Postgres 版（`standalone/build.mjs`）。`AUTH_MODE=account`：
+打开先登录/注册，凭邀请码注册，不开放公开注册，每人数据完全隔离。
+
+```bash
+git clone https://github.com/oyy-yeah/TOMO.git
+cd TOMO
+cp .env.example .env
+# 编辑 .env：POSTGRES_PASSWORD 换强密码；
+# TOMO_INVITE_CODE_HASHES 填首批邀请码的 SHA-256 哈希（见下）
+docker compose up -d --build
+curl http://127.0.0.1:3210/healthz   # {"ok":true,...} 就是起来了
+```
+
+首批邀请码：自己生成明文（形如 `TOMO-XXXX-XXXX-XXXX`），只把哈希填进 `.env`，
+明文线下发给朋友，绝不进仓库：
+
+```bash
+printf %s 'TOMO-XXXX-XXXX-XXXX' | sha256sum   # 得到哈希
+# .env 里：TOMO_INVITE_CODE_HASHES=<哈希>:admin:90,<哈希>:member:90
+# 第一个给管理员自己注册（admin），其余给朋友（member），90 是有效天数
+```
+
+对外访问二选一：
+
+- **已有 nginx**：app 只绑 `127.0.0.1:3210`，nginx 加一段反代即可，
+  之后访问 `http://你的服务器/tomo/`：
+
+  ```nginx
+  location /tomo/ {
+      proxy_pass http://127.0.0.1:3210/;
+      proxy_set_header Host $host;
+      proxy_set_header X-Forwarded-Proto $scheme;
+      proxy_read_timeout 240s;
+  }
+  ```
+
+- **有域名、自动 HTTPS**：`.env` 填 `TOMO_DOMAIN=你的域名`（DNS 先解析到服务器），
+  `docker compose --profile caddy up -d --build`，Caddy 自动配证书。
+
+朋友打开地址 → 注册页填邀请码、用户名、昵称、密码 → 进自己的 TOMO，
+自己加 bot、填自己的 API Key。管理员之后在设置「账号与邀请码」里生成新码、
+停用用户、重置密码，不用再碰 `.env`。
+
+数据都在 Docker 卷里：`tomo-postgres`（账号/bot/Key/聊天）和 `tomo-blobs`
+（头像/附件图）。备份就是备份这两个卷。`.env` 里是真实密码和邀请码哈希，
+已被 `.gitignore` 排除，**绝不要提交到仓库**。
+
 ## 常见问题
 
 **测试连接报 401 / 鉴权失败**
@@ -144,9 +224,18 @@ Key 填错了，或者 Key 和厂商对不上（比如把 DeepSeek 的 Key 填�
 **我的 Key 和聊天记录存在哪？安全吗？**
 存在你自己 TOMO Space 的服务端数据库里，Key 不回显、不进浏览器本地缓存，也不在本仓库里。分享 Space 给协作者时，对方拿不到 Key、看不到你的单聊和余额。不要把 Key 写进代码或提交到任何仓库——本仓库的 `.gitignore` 已排除数据库、聊天导出和 `.env` 等数据文件。
 
+**朋友没有邀请码能注册吗**
+不能。独立部署不开放公开注册，管理员在设置「账号与邀请码」里生成邀请码发给朋友，朋友凭码注册。邀请码一次性、30 天过期。
+
+**邀请码丢了 / 过期了**
+明文只在生成时显示一次，库里只有哈希，找不回来。重新生成一个发过去就行，旧的可以撤销。
+
 **克隆下来 bun install 失败**
 见「它在哪里运行」：`@hatch/space-sdk` 由 Muse 提供，本地装不到是预期行为。想用就去 Muse 里建 Space，想改代码就在 Muse 里改完再同步回仓库。
 
-## 许可证
+## 许可证与素材来源
 
-暂未声明开源许可证，默认保留所有权利。想基于它做自己的版本，先和作者打个招呼。
+代码暂未声明开源许可证，默认保留所有权利。想基于它做自己的版本，先和作者打个招呼。
+
+- **AI 虚拟形象头像**（`client/src/assets/avatars/`）：按 **CC BY-NC-SA 4.0**（署名-非商业性使用-相同方式共享）使用与分发，保留原作者署名；再分发或改编时须以相同许可证共享，且不得用于商业目的。
+- **品牌图标**（`client/src/assets/icons/`）：来自 LobeHub Icons 静态 SVG，各品牌商标归其权利人所有，仅作标识对应 AI 服务之用。

@@ -1,0 +1,66 @@
+# TOMO 独立部署：app + Postgres（+ 可选 Caddy 自动 HTTPS）
+# 用法：cp .env.example .env，填好数据库密码与邀请码哈希后 docker compose up -d --build
+# 注册不开放公开：首批邀请码哈希填 TOMO_INVITE_CODE_HASHES，之后管理员在
+# TOMO 设置「账号与邀请码」生成新码，朋友凭码注册，数据完全隔离。
+#
+# 两种对外方式：
+# 1) 已有 nginx 的服务器（默认）：app 只绑 127.0.0.1:${TOMO_PORT:-3210}，
+#    nginx 加 location /tomo/ 反代到它即可，不抢 80/443。
+# 2) 有域名、想自动 HTTPS：.env 填 TOMO_DOMAIN 后
+#    docker compose --profile caddy up -d --build
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    environment:
+      # account = 独立部署账号模式（注册登录+邀请码）；Muse 空间内不走这里
+      AUTH_MODE: account
+      PORT: "3000"
+      DATABASE_URL: postgres://${POSTGRES_USER:-tomo}:${POSTGRES_PASSWORD:?请在 .env 设置 POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-tomo}
+      # 首批邀请码的 SHA-256 哈希（逗号分隔，可带 :admin:90 / :member:7 角色与天数），
+      # 明文只线下保管，勿写进仓库；邀请码表非空后不再种子
+      TOMO_INVITE_CODE_HASHES: ${TOMO_INVITE_CODE_HASHES:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${TOMO_PORT:-3210}:3000"
+    volumes:
+      - tomo-blobs:/app/blobs
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-tomo}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?请在 .env 设置 POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-tomo}
+    volumes:
+      - tomo-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-tomo}"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    profiles: ["caddy"]
+    environment:
+      TOMO_DOMAIN: ${TOMO_DOMAIN:?用 caddy 时请在 .env 设置 TOMO_DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - app
+
+volumes:
+  tomo-postgres:
+  tomo-blobs:
+  caddy-data:
+  caddy-config:

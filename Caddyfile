@@ -1,0 +1,5 @@
+# TOMO 独立部署反向代理：Caddy 自动申请/续期 HTTPS 证书
+{$TOMO_DOMAIN} {
+	encode gzip
+	reverse_proxy app:3000
+}
