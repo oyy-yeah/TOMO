@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type TouchEvent as ReactTouchEvent } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  ArrowUp, Check, CheckCircle2, ChevronDown, ChevronRight, ChevronUp, ClipboardPaste, ExternalLink, FileText, Folder, FolderInput, FolderOpen, FolderPlus, GripVertical, Hash, History, ImagePlus, Lightbulb, Loader2,
+  ArrowUp, Check, CheckCircle2, ChevronDown, ChevronRight, ChevronUp, ClipboardPaste, ExternalLink, Eye, EyeOff, FileText, Folder, FolderInput, FolderOpen, FolderPlus, GripVertical, Hash, History, ImagePlus, Lightbulb, Loader2,
   MessageSquare, PanelLeft, PanelRight, Paperclip, Pencil, PlugZap, Plus, RefreshCw, Search, Settings, SquarePen, Trash2, Users, X, XCircle,
 } from "lucide-react";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
@@ -943,15 +943,25 @@ const MessageRow = memo(function MessageRow({ msg, sender, memberNames, fontSize
  * Muse 空间内凭运行时可信身份跳过本页；独立部署未登录（guest）才显示。
  * 注册必须凭邀请码，不开放公开注册。登录/注册成功后会话 token 存
  * cookie + localStorage，服务端只存其哈希。 */
-const authInputCls = "w-full rounded-xl border border-[var(--border)] bg-[var(--field-bg)] px-3.5 py-2.5 text-[14px] text-[var(--text)] outline-none placeholder:text-[var(--faint)] focus:border-[var(--border-strong)]";
+/* 移动端：输入框 48px 高、16px 字号（防 iOS 聚焦缩放，不靠全局 !important 兜底）；
+ * 桌面（≥1024）回到 14px 紧凑密度。 */
+const authInputCls = "min-h-[48px] w-full min-w-0 rounded-xl border border-[var(--border)] bg-[var(--field-bg)] px-4 py-3 text-[16px] text-[var(--text)] outline-none placeholder:text-[var(--faint)] focus:border-[var(--border-strong)] md:min-h-[44px] md:px-3.5 md:py-2.5 md:text-[14px]";
+const authLabelCls = "mb-1.5 block text-[12px] font-medium text-[var(--dim)]";
 function AuthPage({ onDone, onClose }: { onDone: () => void; onClose?: () => void }) {
   const [tab, setTab] = useState<"login" | "register">("login");
   const [username, setUsername] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [inviteCode, setInviteCode] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  /* 键盘避让：--app-h 随 visualViewport 收缩后页面可滚动，再把聚焦的
+   * 输入框滚到可视区中部，避免被键盘或页脚遮住（等键盘动画起步再滚） */
+  const scrollFieldIntoView = (e: { currentTarget: HTMLElement }) => {
+    const el = e.currentTarget;
+    window.setTimeout(() => el.scrollIntoView({ block: "center", behavior: "smooth" }), 280);
+  };
   const submit = async () => {
     if (busy) return;
     setError("");
@@ -979,9 +989,12 @@ function AuthPage({ onDone, onClose }: { onDone: () => void; onClose?: () => voi
     }
   };
   return (
-    <div className="app-root flex items-center justify-center bg-[var(--bg)] px-5 text-[var(--text)]">
-      <div className="w-full max-w-[360px]">
-        <p className="text-center text-[22px] font-semibold tracking-tight">TOMO</p>
+    /* 高度由外层给（guest 时 app-root 随 --app-h 收缩避键盘，预览时 app-fixed）；
+     * 本层只负责滚动：内容放得下时 m-auto 居中，放不下（键盘弹起/横屏矮屏）
+     * 时整页可滚，不再被 items-center 上下裁掉。安全区上下留白。 */
+    <div className="drawer-scroll flex h-full w-full overflow-x-hidden overflow-y-auto bg-[var(--bg)] px-5 pt-safe-offset-6 pb-safe-offset-6 text-[var(--text)]">
+      <div className="m-auto w-full max-w-[360px]">
+        <p className="text-center text-[24px] font-semibold tracking-tight md:text-[22px]">TOMO</p>
         <p className="mt-1 text-center text-[13px] text-[var(--dim)]">
           {tab === "login" ? "登录后继续和你的 AI 聊天" : "凭邀请码注册，不开放公开注册"}
         </p>
@@ -990,42 +1003,76 @@ function AuthPage({ onDone, onClose }: { onDone: () => void; onClose?: () => voi
             <button key={t} type="button" role="tab" aria-selected={tab === t}
               aria-label={t === "login" ? "登录" : "注册"}
               onClick={() => { setTab(t); setError(""); }}
-              className={`min-h-0 flex-1 rounded-lg py-2 text-[13px] font-medium transition-colors ${tab === t ? "bg-[var(--seg-thumb)] text-[var(--text)] shadow-[var(--shadow-tip)]" : "text-[var(--dim)]"}`}>
+              className={`min-h-[44px] flex-1 rounded-lg px-3 py-2 text-[14px] font-medium transition-colors md:min-h-[36px] md:text-[13px] ${tab === t ? "bg-[var(--seg-thumb)] text-[var(--text)] shadow-[var(--shadow-tip)]" : "text-[var(--dim)]"}`}>
               {t === "login" ? "登录" : "注册"}
             </button>
           ))}
         </div>
-        <form className="mt-4 space-y-3" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+        <form className="mt-5 space-y-4" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
           {tab === "register" && (
-            <input aria-label="邀请码" value={inviteCode} autoComplete="off" autoCapitalize="characters"
-              placeholder="邀请码，如 TOMO-XXXX-XXXX-XXXX" {...FIELDS.authRegister.inviteCode}
-              onChange={(e) => setInviteCode(e.target.value)} className={`${authInputCls} mono`} />
+            <div>
+              <label htmlFor="auth-invite" className={authLabelCls}>邀请码</label>
+              <input id="auth-invite" aria-label="邀请码" value={inviteCode} autoComplete="off"
+                autoCapitalize="characters" autoCorrect="off" spellCheck={false} enterKeyHint="next"
+                placeholder="TOMO-XXXX-XXXX-XXXX" {...FIELDS.authRegister.inviteCode}
+                onFocus={scrollFieldIntoView}
+                onChange={(e) => setInviteCode(e.target.value)} className={`${authInputCls} mono tracking-wide`} />
+            </div>
           )}
-          <input aria-label="用户名" value={username} autoComplete="username" autoCapitalize="none"
-            placeholder="用户名（小写字母、数字、_ . -）" {...FIELDS.authRegister.username}
-            onChange={(e) => setUsername(e.target.value)} className={authInputCls} />
+          <div>
+            <label htmlFor="auth-username" className={authLabelCls}>
+              用户名{tab === "register" ? <span className="font-normal text-[var(--faint)]">（小写字母、数字、_ . -）</span> : null}
+            </label>
+            <input id="auth-username" aria-label="用户名" value={username} autoComplete="username"
+              autoCapitalize="none" autoCorrect="off" spellCheck={false} enterKeyHint="next"
+              placeholder="用户名" {...FIELDS.authRegister.username}
+              onFocus={scrollFieldIntoView}
+              onChange={(e) => setUsername(e.target.value)} className={authInputCls} />
+          </div>
           {tab === "register" && (
-            <input aria-label="昵称" value={displayName} autoComplete="nickname"
-              placeholder="昵称（AI 会这样称呼你，可不填）" {...FIELDS.authRegister.displayName}
-              onChange={(e) => setDisplayName(e.target.value)} className={authInputCls} />
+            <div>
+              <label htmlFor="auth-nickname" className={authLabelCls}>
+                昵称<span className="font-normal text-[var(--faint)]">（AI 会这样称呼你，可不填）</span>
+              </label>
+              <input id="auth-nickname" aria-label="昵称" value={displayName} autoComplete="nickname"
+                enterKeyHint="next" placeholder="昵称" {...FIELDS.authRegister.displayName}
+                onFocus={scrollFieldIntoView}
+                onChange={(e) => setDisplayName(e.target.value)} className={authInputCls} />
+            </div>
           )}
-          <input aria-label="密码" type="password" value={password}
-            autoComplete={tab === "login" ? "current-password" : "new-password"}
-            placeholder={tab === "register" ? "密码（至少 8 位）" : "密码"} {...FIELDS.authRegister.password}
-            onChange={(e) => setPassword(e.target.value)} className={authInputCls} />
-          {error && <p role="alert" className="text-[13px] text-[var(--red)]">{error}</p>}
+          <div>
+            <label htmlFor="auth-password" className={authLabelCls}>
+              密码{tab === "register" ? <span className="font-normal text-[var(--faint)]">（至少 8 位）</span> : null}
+            </label>
+            <div className="relative">
+              <input id="auth-password" aria-label="密码" type={showPassword ? "text" : "password"} value={password}
+                autoComplete={tab === "login" ? "current-password" : "new-password"}
+                autoCapitalize="none" autoCorrect="off" spellCheck={false} enterKeyHint="done"
+                placeholder="密码" {...FIELDS.authRegister.password}
+                onFocus={scrollFieldIntoView}
+                onChange={(e) => setPassword(e.target.value)} className={`${authInputCls} pr-12`} />
+              <button type="button" aria-label={showPassword ? "隐藏密码" : "显示密码"}
+                aria-pressed={showPassword} onClick={() => setShowPassword((v) => !v)}
+                className="absolute top-1/2 right-1 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--faint)] hover:text-[var(--text)]">
+                {showPassword ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}
+              </button>
+            </div>
+          </div>
+          {error && (
+            <p role="alert" className="rounded-lg bg-[color-mix(in_srgb,var(--red)_10%,transparent)] px-3 py-2.5 text-[13px] leading-relaxed text-[var(--red)]">{error}</p>
+          )}
           <button type="submit" disabled={busy}
             aria-label={tab === "login" ? "登录 TOMO" : "凭邀请码注册并登录"}
-            className="pressable-soft w-full rounded-xl bg-[var(--btn-bg)] py-2.5 text-[14px] font-semibold text-[var(--btn-text)] transition-colors hover:bg-[var(--btn-hover)] disabled:opacity-50">
+            className="pressable-soft min-h-[48px] w-full rounded-xl bg-[var(--btn-bg)] px-4 py-3 text-[15px] font-semibold text-[var(--btn-text)] transition-colors hover:bg-[var(--btn-hover)] disabled:opacity-50 md:min-h-[44px] md:py-2.5 md:text-[14px]">
             {busy ? "稍等…" : tab === "login" ? "登录" : "注册并登录"}
           </button>
         </form>
-        <p className="mt-4 text-center text-[12px] leading-relaxed text-[var(--faint)]">
+        <p className="mt-5 px-1 text-center text-[12px] leading-relaxed text-[var(--faint)]">
           没有邀请码？向管理员要一个。每个账号的数据互相隔离，bot 和 Key 只属于你自己。
         </p>
         {onClose && (
           <button type="button" aria-label="关闭登录页预览" onClick={onClose}
-            className="mx-auto mt-3 block min-h-0 text-[13px] text-[var(--dim)] hover:text-[var(--text)]">
+            className="mx-auto mt-2 block min-h-[44px] px-4 text-[13px] text-[var(--dim)] hover:text-[var(--text)]">
             关闭预览
           </button>
         )}
@@ -2219,11 +2266,13 @@ export function App() {
   // 只认服务端新鲜返回的身份：本地缓存秒开时 viewer 是占位 guest，
   // 不能据此把 Muse 主人挡在登录页（dataUpdatedAt=0 表示还没拉到服务端）
   if (data?.viewer.mode === "guest" && state.dataUpdatedAt > 0) return (
-    <AuthPage onDone={() => {
-      try { localStorage.removeItem(META_CACHE_KEY); localStorage.removeItem(MSG_CACHE_KEY); } catch { /* 忽略 */ }
-      queryClient.clear();
-      void state.refetch();
-    }} />
+    <div className="app-root">
+      <AuthPage onDone={() => {
+        try { localStorage.removeItem(META_CACHE_KEY); localStorage.removeItem(MSG_CACHE_KEY); } catch { /* 忽略 */ }
+        queryClient.clear();
+        void state.refetch();
+      }} />
+    </div>
   );
   if (state.error || !data) return (
     <div className="app-root flex flex-col items-center justify-center gap-3 bg-[var(--bg)] px-6 text-center">

@@ -1,4 +1,7 @@
 @import "tailwindcss";
+/* 显式声明内容源：独立部署的 bun-plugin-tailwind 自动扫描扫不到 App.tsx，
+ * 会漏掉大半工具类（登录页 px-5/m-auto/safe-area 等全丢，移动端像没适配） */
+@source "./**/*.{tsx,ts}";
 @import "tailwindcss-safe-area";
 @import "./motion.css";
 
