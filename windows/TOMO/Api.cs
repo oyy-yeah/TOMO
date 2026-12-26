@@ -115,7 +115,7 @@ public sealed class Api
     }
 
     public static string AppVersion =>
-        typeof(Api).Assembly.GetName().Version?.ToString(3) ?? "0.1.0";
+        typeof(Api).Assembly.GetName().Version?.ToString(3) ?? "0.1.1";
 
     public static string NormalizeServer(string raw)
     {

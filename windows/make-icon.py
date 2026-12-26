@@ -59,9 +59,12 @@ def main() -> None:
         os.path.dirname(os.path.abspath(__file__)), "TOMO", "icon.ico")
     sizes = [16, 24, 32, 48, 64, 128, 256]
     images = [draw(s) for s in sizes]
+    # bitmap_format="bmp"：小尺寸写 BMP 条目而非 PNG，
+    # NSIS 图标加载器不认全 PNG 的 ico（打包直接报错）
     images[-1].save(out, format="ICO",
                     sizes=[(s, s) for s in sizes],
-                    append_images=images[:-1])
+                    append_images=images[:-1],
+                    bitmap_format="bmp")
     print(f"icon written: {out}")
 
 

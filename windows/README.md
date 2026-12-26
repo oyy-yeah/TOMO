@@ -38,8 +38,8 @@ dotnet publish windows/TOMO/TOMO.csproj -c Release -r win-x64 `
   --self-contained true -p:PublishSingleFile=true `
   -p:IncludeNativeLibrariesForSelfExtract=true -o windows/publish
 # 打 EXE 安装包（需要 NSIS 3）
-makensis /DVERSION=0.1.0 windows\installer\TOMO.nsi
-# 产物：dist\TOMO-Setup-v0.1.0.exe
+makensis /DVERSION=0.1.1 windows\installer\TOMO.nsi
+# 产物：dist\TOMO-Setup-v0.1.1.exe
 ```
 
 CI（`.github/workflows/apps-release.yml`）在 windows-latest 上自动完成以上步骤。

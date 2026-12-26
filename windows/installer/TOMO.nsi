@@ -1,5 +1,5 @@
 ; TOMO Windows EXE 安装包（NSIS 3，本地 Linux/Windows 与 CI 同一脚本）
-; 打包：makensis /DVERSION=0.1.0 windows/installer/TOMO.nsi
+; 打包：makensis /DVERSION=0.1.1 windows/installer/TOMO.nsi
 ; 前置：dotnet publish 产物在 windows/publish/TOMO.exe（自包含单文件），
 ;       图标 windows/TOMO/icon.ico 由 windows/make-icon.py 生成。
 ; 每用户安装（免管理员），装到 %LocalAppData%\Programs\TOMO，
@@ -9,11 +9,11 @@ Unicode True
 !include "MUI2.nsh"
 
 !ifndef VERSION
-  !define VERSION "0.1.0"
+  !define VERSION "0.1.1"
 !endif
 
 Name "TOMO"
-OutFile "${__FILEDIR__}\..\..\dist\TOMO-Setup-v${VERSION}.exe"
+OutFile "${__FILEDIR__}/../../dist/TOMO-Setup-v${VERSION}.exe"
 InstallDir "$LOCALAPPDATA\Programs\TOMO"
 InstallDirRegKey HKCU "Software\TOMO" "InstallDir"
 RequestExecutionLevel user
@@ -27,8 +27,8 @@ VIAddVersionKey "FileVersion" "${VERSION}.0"
 VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "CompanyName" "oyy-yeah"
 
-!define MUI_ICON "${__FILEDIR__}\..\TOMO\icon.ico"
-!define MUI_UNICON "${__FILEDIR__}\..\TOMO\icon.ico"
+!define MUI_ICON "${__FILEDIR__}/../TOMO/icon.ico"
+!define MUI_UNICON "${__FILEDIR__}/../TOMO/icon.ico"
 !define MUI_ABORTWARNING
 !define MUI_FINISHPAGE_RUN "$INSTDIR\TOMO.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "立即打开 TOMO"
@@ -45,7 +45,7 @@ VIAddVersionKey "CompanyName" "oyy-yeah"
 
 Section "TOMO" SecMain
   SetOutPath "$INSTDIR"
-  File "${__FILEDIR__}\..\publish\TOMO.exe"
+  File "${__FILEDIR__}/../publish/TOMO.exe"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateDirectory "$SMPROGRAMS\TOMO"
   CreateShortcut "$SMPROGRAMS\TOMO\TOMO.lnk" "$INSTDIR\TOMO.exe"

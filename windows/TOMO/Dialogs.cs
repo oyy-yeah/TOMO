@@ -63,6 +63,8 @@ internal sealed class BotEditForm : Form
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
         MinimizeBox = false;
+        AutoScaleDimensions = new SizeF(96F, 96F);
+        AutoScaleMode = AutoScaleMode.Dpi;
         Font = new Font("Microsoft YaHei UI", 10.5f);
 
         var y = 18;
@@ -160,7 +162,7 @@ internal sealed class BotEditForm : Form
         labelControl.Location = new Point(24, y);
         Controls.Add(labelControl);
         y += 26;
-        input.SetBounds(24, y, 492, 38);
+        input.SetBounds(24, y, 492, 42);
         Controls.Add(input);
         y += 52;
     }
@@ -200,6 +202,8 @@ internal sealed class BotEditForm : Form
                 FormBorderStyle = FormBorderStyle.FixedDialog,
                 MaximizeBox = false,
                 MinimizeBox = false,
+                AutoScaleDimensions = new SizeF(96F, 96F),
+                AutoScaleMode = AutoScaleMode.Dpi,
             };
             var list = new ListBox
             {
@@ -351,12 +355,14 @@ internal sealed class RoomEditForm : Form
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
         MinimizeBox = false;
+        AutoScaleDimensions = new SizeF(96F, 96F);
+        AutoScaleMode = AutoScaleMode.Dpi;
         Font = new Font("Microsoft YaHei UI", 10.5f);
 
         var nameLabel = MainForm.LabelOf("房间名称", 10.5f, MainForm.Dim, true);
         nameLabel.Location = new Point(24, 18);
         Controls.Add(nameLabel);
-        _nameInput.SetBounds(24, 46, 452, 38);
+        _nameInput.SetBounds(24, 46, 452, 42);
         if (existing is not null) _nameInput.Text = existing.Str("name");
         Controls.Add(_nameInput);
 

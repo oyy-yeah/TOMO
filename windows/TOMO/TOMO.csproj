@@ -11,7 +11,11 @@
     <Nullable>enable</Nullable>
     <AssemblyName>TOMO</AssemblyName>
     <RootNamespace>TOMO</RootNamespace>
-    <Version>0.1.0</Version>
+    <Version>0.1.1</Version>
+    <!-- PerMonitorV2 DPI 感知：125%/150% 缩放下按真实像素渲染，
+         配合各窗体 AutoScaleMode.Dpi 等比缩放布局，不再字体变大、控件不变
+         导致标题/副标题重叠、输入框文字裁切（v0.1.0 登录页混乱的根源） -->
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <!-- 允许在非 Windows 机器上编译检查（CI 打包仍在 windows-latest） -->
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <!-- icon.ico 由 CI 的 windows/make-icon.py 生成（珍珠轨道），仓库不存二进制 -->

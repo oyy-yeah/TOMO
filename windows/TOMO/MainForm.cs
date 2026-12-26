@@ -66,6 +66,11 @@ public sealed class MainForm : Form
     {
         _config = LocalConfig.Load();
         Api = new Api(_config.ServerUrl, _config.SessionToken);
+        // 布局按 96 DPI 设计，AutoScaleMode.Dpi 让全部控件（含固定像素
+        // 位置/尺寸）随显示缩放等比放大；不设的话 125%/150% 下只有字体
+        // 变大、控件不变，标题与副标题重叠、输入框文字被裁（v0.1.0 实测）。
+        AutoScaleDimensions = new SizeF(96F, 96F);
+        AutoScaleMode = AutoScaleMode.Dpi;
         Text = "TOMO";
         Width = 1120;
         Height = 740;
@@ -181,7 +186,7 @@ public sealed class MainForm : Form
         BackColor = Surface,
         ForeColor = TextColor,
         BorderStyle = BorderStyle.FixedSingle,
-        Height = 38,
+        Height = 42,
         Font = new Font("Microsoft YaHei UI", 11f),
         UseSystemPasswordChar = password,
     };
@@ -208,6 +213,8 @@ public sealed class MainForm : Form
     private Button _loginSubmit = new();
     private Button _loginTab = new();
     private Button _registerTab = new();
+    private Label _serverLabel = new();
+    private Label _versionLabel = new();
 
     private void BuildLoginPanel()
     {
@@ -226,14 +233,16 @@ public sealed class MainForm : Form
             card.Top = Math.Max(10, (_loginPanel.Height - card.Height) / 2);
         };
 
+        // 标签按实际文本宽度居中（不写死 x），间距留足行高，
+        // 任何缩放下标题/副标题都不重叠、不偏心
         var logo = LabelOf("○", 36, TextColor);
-        logo.Location = new Point(185, 10);
+        logo.Location = new Point((card.Width - logo.PreferredWidth) / 2, 8);
         card.Controls.Add(logo);
         var title = LabelOf("TOMO", 28, TextColor, true);
-        title.Location = new Point(160, 70);
+        title.Location = new Point((card.Width - title.PreferredWidth) / 2, logo.Bottom + 6);
         card.Controls.Add(title);
         var subtitle = LabelOf("把多个 AI 放进同一个聊天界面", 11, Dim);
-        subtitle.Location = new Point(118, 122);
+        subtitle.Location = new Point((card.Width - subtitle.PreferredWidth) / 2, title.Bottom + 8);
         card.Controls.Add(subtitle);
 
         _loginTab = PrimaryButton("登录");
@@ -246,16 +255,16 @@ public sealed class MainForm : Form
         card.Controls.Add(_registerTab);
 
         _inviteInput = Input("邀请码（向管理员要）");
-        _inviteInput.SetBounds(30, 214, 360, 38);
+        _inviteInput.SetBounds(30, 214, 360, 42);
         card.Controls.Add(_inviteInput);
         _usernameInput = Input("用户名（小写字母/数字）");
-        _usernameInput.SetBounds(30, 214, 360, 38);
+        _usernameInput.SetBounds(30, 214, 360, 42);
         card.Controls.Add(_usernameInput);
         _displayNameInput = Input("昵称（AI 会这样称呼你，可空）");
-        _displayNameInput.SetBounds(30, 262, 360, 38);
+        _displayNameInput.SetBounds(30, 262, 360, 42);
         card.Controls.Add(_displayNameInput);
         _passwordInput = Input("密码（至少 8 位）", password: true);
-        _passwordInput.SetBounds(30, 262, 360, 38);
+        _passwordInput.SetBounds(30, 262, 360, 42);
         _passwordInput.KeyDown += async (_, e) =>
         {
             if (e.KeyCode == Keys.Enter) await SubmitLoginAsync();
@@ -272,18 +281,18 @@ public sealed class MainForm : Form
         _loginSubmit.Click += async (_, _) => await SubmitLoginAsync();
         card.Controls.Add(_loginSubmit);
 
-        var serverLabel = LabelOf("服务器地址（自建 TOMO 才需要改）", 9.5f, Faint);
-        serverLabel.Location = new Point(30, 436);
-        card.Controls.Add(serverLabel);
+        _serverLabel = LabelOf("服务器地址（自建 TOMO 才需要改）", 9.5f, Faint);
+        _serverLabel.Location = new Point(30, 436);
+        card.Controls.Add(_serverLabel);
         _serverInput = Input(Api.DefaultServer);
         _serverInput.Text = Api.BaseUrl;
         _serverInput.Font = new Font("Microsoft YaHei UI", 10f);
-        _serverInput.SetBounds(30, 460, 360, 36);
+        _serverInput.SetBounds(30, 460, 360, 40);
         card.Controls.Add(_serverInput);
 
-        var version = LabelOf($"TOMO Windows v{Api.AppVersion}", 9.5f, Faint);
-        version.Location = new Point(160, 530);
-        card.Controls.Add(version);
+        _versionLabel = LabelOf($"TOMO Windows v{Api.AppVersion}", 9.5f, Faint);
+        _versionLabel.Location = new Point((card.Width - _versionLabel.PreferredWidth) / 2, 530);
+        card.Controls.Add(_versionLabel);
 
         SetRegisterMode(false);
     }
@@ -297,6 +306,9 @@ public sealed class MainForm : Form
         _passwordInput.Top = register ? 310 : 262;
         _loginError.Top = register ? 360 : 312;
         _loginSubmit.Top = register ? 410 : 362;
+        _serverLabel.Top = register ? 484 : 436;
+        _serverInput.Top = register ? 508 : 460;
+        _versionLabel.Top = register ? 578 : 530;
         _loginSubmit.Text = register ? "注册并登录" : "登录";
         _loginTab.BackColor = register ? Surface : Color.White;
         _loginTab.ForeColor = register ? TextColor : Color.Black;
@@ -659,15 +671,19 @@ public sealed class MainForm : Form
         return row;
     }
 
-    private Label SidebarNote(string text, int width) => new()
+    private Label SidebarNote(string text, int width)
     {
-        Text = text,
-        ForeColor = Dim,
-        Font = new Font("Microsoft YaHei UI", 10f),
-        Width = width,
-        Height = 44,
-        Margin = new Padding(2, 4, 0, 4),
-    };
+        var font = new Font("Microsoft YaHei UI", 10f);
+        return new Label
+        {
+            Text = text,
+            ForeColor = Dim,
+            Font = font,
+            Width = width,
+            Height = MeasureTextHeight(text, font, width) + 8,
+            Margin = new Padding(2, 4, 0, 4),
+        };
+    }
 
     private Panel BotRow(JsonObject bot, int width)
     {
@@ -684,7 +700,7 @@ public sealed class MainForm : Form
         row.Controls.Add(avatar);
         var insufficient = bot.Str("quotaState") == "insufficient";
         var name = LabelOf(bot.Str("name", "bot"), 11.5f, insufficient ? Dim : TextColor, true);
-        name.Location = new Point(60, 8);
+        name.Location = new Point(avatar.Right + 10, 8);
         row.Controls.Add(name);
         var sub = !bot.Bool("configured")
             ? "未配置 · 差：" + MissingText(bot)
@@ -692,12 +708,13 @@ public sealed class MainForm : Form
                 ? "余额不足 · " + bot.Str("model")
                 : bot.Str("model") is { Length: > 0 } model ? model : "已配置";
         var subLabel = LabelOf(sub, 9.5f, insufficient ? Amber : Dim);
-        subLabel.Location = new Point(60, 34);
+        subLabel.Location = new Point(avatar.Right + 10, name.Bottom + 2);
         row.Controls.Add(subLabel);
+        row.Height = Math.Max(avatar.Bottom, subLabel.Bottom) + 10;
         var editBtn = GhostButton("编辑");
         editBtn.Size = new Size(60, 32);
         editBtn.Left = width - editBtn.Width - 6;
-        editBtn.Top = 15;
+        editBtn.Top = (row.Height - editBtn.Height) / 2;
         editBtn.Click += (_, _) => EditBot(bot);
         row.Controls.Add(editBtn);
         void Open(object? s, EventArgs e) => _ = OpenBotChatAsync(bot);
@@ -724,19 +741,20 @@ public sealed class MainForm : Form
         hash.BackColor = Surface;
         row.Controls.Add(hash);
         var name = LabelOf(room.Str("name", "房间"), 11.5f, TextColor, true);
-        name.Location = new Point(60, 8);
+        name.Location = new Point(hash.Right + 10, 8);
         row.Controls.Add(name);
         var names = room.Arr("memberIds")
             .Select(n => MemberById(n?.GetValue<int>() ?? -1)?.Str("name") ?? "")
             .Where(s => s.Length > 0);
         var subLabel = LabelOf(string.Join("、", names) is { Length: > 0 } joined ? joined : "还没有 bot",
             9.5f, Dim);
-        subLabel.Location = new Point(60, 34);
+        subLabel.Location = new Point(hash.Right + 10, name.Bottom + 2);
         row.Controls.Add(subLabel);
+        row.Height = Math.Max(hash.Bottom, subLabel.Bottom) + 10;
         var editBtn = GhostButton("编辑");
         editBtn.Size = new Size(60, 32);
         editBtn.Left = width - editBtn.Width - 6;
-        editBtn.Top = 15;
+        editBtn.Top = (row.Height - editBtn.Height) / 2;
         editBtn.Click += (_, _) => EditRoom(room);
         row.Controls.Add(editBtn);
         void Open(object? s, EventArgs e) => OpenRoomChat(room);
@@ -991,6 +1009,8 @@ public sealed class MainForm : Form
             FormBorderStyle = FormBorderStyle.FixedDialog,
             MaximizeBox = false,
             MinimizeBox = false,
+            AutoScaleDimensions = new SizeF(96F, 96F),
+            AutoScaleMode = AutoScaleMode.Dpi,
         };
         var list = new ListBox
         {
@@ -1034,6 +1054,8 @@ public sealed class MainForm : Form
             FormBorderStyle = FormBorderStyle.FixedDialog,
             MaximizeBox = false,
             MinimizeBox = false,
+            AutoScaleDimensions = new SizeF(96F, 96F),
+            AutoScaleMode = AutoScaleMode.Dpi,
         };
         var list = new ListBox
         {
@@ -1200,10 +1222,10 @@ public sealed class MainForm : Form
             avatar.Location = new Point(0, 2);
             row.Controls.Add(avatar);
             var nameLabel = LabelOf(m.Str("senderName"), 9.5f, Dim, true);
-            nameLabel.Location = new Point(48, 0);
+            nameLabel.Location = new Point(avatar.Right + 10, 0);
             row.Controls.Add(nameLabel);
-            bubble.Left = 48;
-            bubble.Top = 20;
+            bubble.Left = avatar.Right + 10;
+            bubble.Top = nameLabel.Bottom + 2;
             row.Height = bubble.Top + bubble.Height + 4;
             row.Controls.Add(bubble);
         }
@@ -1317,6 +1339,8 @@ public sealed class MainForm : Form
             Height = 640,
             BackColor = Bg,
             StartPosition = FormStartPosition.CenterParent,
+            AutoScaleDimensions = new SizeF(96F, 96F),
+            AutoScaleMode = AutoScaleMode.Dpi,
         };
         var picture = new PictureBox
         {
