@@ -30,6 +30,12 @@ import antigravityIcon from "./assets/icons/antigravity-color.svg";
 import copilotIcon from "./assets/icons/githubcopilot.svg";
 import codebuddyIcon from "./assets/icons/codebuddy-color.svg";
 import zhipuIcon from "./assets/icons/zhipu-color.svg";
+import wenxinIcon from "./assets/icons/wenxin-color.svg";
+import doubaoIcon from "./assets/icons/doubao-color.svg";
+import mimoIcon from "./assets/icons/xiaomimimo.svg";
+import longcatIcon from "./assets/icons/longcat-color.svg";
+import mistralIcon from "./assets/icons/mistral-color.svg";
+import museIcon from "./assets/icons/muse-color.svg";
 import {
   personaDeepseek, personaKimi, personaGlm, personaGpt, personaWenxin,
   personaQwen, personaDoubao, personaMinimax, personaGrok, personaGemini,
@@ -64,6 +70,8 @@ const PERSONA_BY_ID: Record<string, { id: string; name: string; src: string }> =
 const PRESET_PERSONA: Record<string, string> = {
   deepseek: "deepseek", openai: "gpt", claude: "claude", gemini: "gemini",
   kimi: "kimi", qwen: "qwen", glm: "glm", minimax: "minimax", grok: "grok",
+  wenxin: "wenxin", doubao: "doubao", mimo: "mimo", longcat: "longcat",
+  mistral: "mistral", muse: "muse",
 };
 /** 聊天 bot 当前该显示的虚拟形象：只认用户在选择器里明确选的 persona:<id>；
  * 品牌默认头像、手动 emoji、上传图、工作 agent 都不走这里。 */
@@ -720,19 +728,41 @@ type Preset = {
   accessType?: "vendor" | "local"; endpoint?: string; model?: string; command?: string;
   glyph: string; color: string; hint: string;
 };
+/* 与右侧 15 张 AI 虚拟形象一一对齐（顺序/名称一致，2026-12-26 用户要求）：
+ * DeepSeek/Kimi/GLM/GPT/文心/Qwen/豆包/MiniMax/Grok/Gemini/Claude/MiMo/
+ * LongCat/Mistral/Muse，左侧始终官方品牌图标；其后本地 Ollama 与自定义。
+ * 新增 6 家 baseURL/默认模型 2026-12-26 核对官方文档：文心百度千帆 v2、
+ * 豆包火山方舟、MiMo 小米、LongCat 美团（OpenAI 格式根 /openai + /v1）、
+ * Mistral、Muse Meta Model API。 */
 const CHAT_PRESETS: Preset[] = [
   { id: "deepseek", name: "DeepSeek", agentType: "chat", accessType: "vendor", endpoint: "https://api.deepseek.com/v1", model: "deepseek-chat", glyph: "DS", color: "#4d6bfe", hint: "深度求索" },
-  { id: "openai", name: "OpenAI", agentType: "chat", accessType: "vendor", endpoint: "https://api.openai.com/v1", model: "gpt-4o-mini", glyph: "◎", color: "#10a37f", hint: "GPT 系列" },
-  { id: "claude", name: "Claude", agentType: "chat", accessType: "vendor", endpoint: "https://api.anthropic.com/v1", model: "claude-sonnet-4-5", glyph: "✳", color: "#d97757", hint: "Anthropic" },
-  { id: "gemini", name: "Gemini", agentType: "chat", accessType: "vendor", endpoint: "https://generativelanguage.googleapis.com/v1beta/openai", model: "gemini-2.5-flash", glyph: "✦", color: "#4285f4", hint: "Google" },
   { id: "kimi", name: "Kimi", agentType: "chat", accessType: "vendor", endpoint: "https://api.moonshot.cn/v1", model: "moonshot-v1-8k", glyph: "K", color: "#16161a", hint: "月之暗面 Moonshot" },
-  { id: "qwen", name: "通义千问", agentType: "chat", accessType: "vendor", endpoint: "https://dashscope.aliyuncs.com/compatible-mode/v1", model: "qwen-plus", glyph: "Q", color: "#6c3df4", hint: "阿里云百炼" },
-  { id: "glm", name: "智谱 GLM", agentType: "chat", accessType: "vendor", endpoint: "https://open.bigmodel.cn/api/paas/v4", model: "glm-4-plus", glyph: "G", color: "#3859ff", hint: "智谱 AI" },
+  { id: "glm", name: "GLM", agentType: "chat", accessType: "vendor", endpoint: "https://open.bigmodel.cn/api/paas/v4", model: "glm-4-plus", glyph: "G", color: "#3859ff", hint: "智谱 AI" },
+  { id: "openai", name: "GPT", agentType: "chat", accessType: "vendor", endpoint: "https://api.openai.com/v1", model: "gpt-4o-mini", glyph: "◎", color: "#10a37f", hint: "OpenAI" },
+  { id: "wenxin", name: "文心", agentType: "chat", accessType: "vendor", endpoint: "https://qianfan.baidubce.com/v2", model: "ernie-4.5-turbo-128k", glyph: "文", color: "#2932e1", hint: "百度千帆 ERNIE" },
+  { id: "qwen", name: "Qwen", agentType: "chat", accessType: "vendor", endpoint: "https://dashscope.aliyuncs.com/compatible-mode/v1", model: "qwen-plus", glyph: "Q", color: "#6c3df4", hint: "阿里云百炼 · 通义千问" },
+  { id: "doubao", name: "豆包", agentType: "chat", accessType: "vendor", endpoint: "https://ark.cn-beijing.volces.com/api/v3", model: "doubao-seed-2-2-turbo-261215", glyph: "豆", color: "#3370ff", hint: "字节火山方舟" },
   { id: "minimax", name: "MiniMax", agentType: "chat", accessType: "vendor", endpoint: "https://api.minimaxi.com/v1", model: "MiniMax-M3", glyph: "M", color: "#e73562", hint: "稀宇科技" },
   { id: "grok", name: "Grok", agentType: "chat", accessType: "vendor", endpoint: "https://api.x.ai/v1", model: "grok-4", glyph: "X", color: "#1f2937", hint: "xAI" },
+  { id: "gemini", name: "Gemini", agentType: "chat", accessType: "vendor", endpoint: "https://generativelanguage.googleapis.com/v1beta/openai", model: "gemini-2.5-flash", glyph: "✦", color: "#4285f4", hint: "Google" },
+  { id: "claude", name: "Claude", agentType: "chat", accessType: "vendor", endpoint: "https://api.anthropic.com/v1", model: "claude-sonnet-4-5", glyph: "✳", color: "#d97757", hint: "Anthropic" },
+  { id: "mimo", name: "MiMo", agentType: "chat", accessType: "vendor", endpoint: "https://api.xiaomimimo.com/v1", model: "mimo-v2.6-flash", glyph: "Mi", color: "#ff6900", hint: "小米" },
+  { id: "longcat", name: "LongCat", agentType: "chat", accessType: "vendor", endpoint: "https://api.longcat.chat/openai/v1", model: "LongCat-Flash-Chat", glyph: "LC", color: "#b8860b", hint: "美团" },
+  { id: "mistral", name: "Mistral", agentType: "chat", accessType: "vendor", endpoint: "https://api.mistral.ai/v1", model: "mistral-large-latest", glyph: "Ms", color: "#ff7000", hint: "Mistral AI" },
+  { id: "muse", name: "Muse", agentType: "chat", accessType: "vendor", endpoint: "https://api.meta.ai/v1", model: "muse-spark-1.3", glyph: "Mu", color: "#0082fb", hint: "Meta Model API" },
   { id: "ollama", name: "本地 Ollama", agentType: "chat", accessType: "local", endpoint: "http://localhost:11434/v1", model: "qwen3:8b", glyph: "🦙", color: "#26262b", hint: "本机模型，无需 Key" },
   { id: "custom-chat", name: "自定义聊天 AI", agentType: "chat", accessType: "vendor", endpoint: "", model: "", glyph: "🤖", color: "#334155", hint: "自己填 baseURL" },
 ];
+/* 预设改名前建的 bot（OpenAI/通义千问/智谱 GLM）按旧名仍能匹配到预设 */
+const PRESET_NAME_ALIASES: Record<string, string> = {
+  openai: "openai", "通义千问": "qwen", "智谱 glm": "glm", "智谱": "glm",
+  "文心一言": "wenxin", ernie: "wenxin", doubao: "doubao",
+};
+function findPresetByName(name: string): Preset | undefined {
+  const key = name.trim().toLowerCase();
+  return [...CHAT_PRESETS, ...WORK_PRESET_LIST].find((x) => x.name.toLowerCase() === key)
+    ?? [...CHAT_PRESETS, ...WORK_PRESET_LIST].find((x) => x.id === PRESET_NAME_ALIASES[key]);
+}
 const WORK_PRESET_LIST: Preset[] = [
   { id: "claude-code", name: "Claude Code", agentType: "work", command: "claude", glyph: "✳", color: "#d97757", hint: "CLI" },
   { id: "codex", name: "Codex", agentType: "work", command: "codex", glyph: "⬡", color: "#10a37f", hint: "OpenAI CLI" },
@@ -760,19 +790,21 @@ function PresetAvatar({ preset, size = 34 }: { preset: Preset; size?: number }) 
 }
 
 /* ---------- 品牌头像：LobeHub Icons（icons.lobehub.com / @lobehub/icons-static-svg）官方图标，构建时拷入 assets，离线可用 ---------- */
-const OLD_GLYPHS = new Set(["DS", "◎", "✳", "✦", "K", "Q", "G", "M", "X", "🦙", "⬡", "T", "W", "▣", "🦞", "H", "π", "A", "C", "Z", "🤖"]);
+const OLD_GLYPHS = new Set(["DS", "◎", "✳", "✦", "K", "Q", "G", "M", "X", "🦙", "⬡", "T", "W", "▣", "🦞", "H", "π", "A", "C", "Z", "🤖", "文", "豆", "Mi", "LC", "Ms", "Mu"]);
 const HOST_BRAND: Record<string, string> = {
   "api.deepseek.com": "deepseek", "api.openai.com": "openai", "api.anthropic.com": "claude",
   "generativelanguage.googleapis.com": "gemini", "api.moonshot.cn": "kimi",
   "dashscope.aliyuncs.com": "qwen", "open.bigmodel.cn": "glm", "api.minimaxi.com": "minimax",
   "api.x.ai": "grok", "localhost": "ollama",
+  "qianfan.baidubce.com": "wenxin", "ark.cn-beijing.volces.com": "doubao",
+  "api.xiaomimimo.com": "mimo", "api.longcat.chat": "longcat",
+  "api.mistral.ai": "mistral", "api.meta.ai": "muse",
 };
 /** 成员头像对应的品牌：预设存 brand:<id>；旧版字形头像按名称/baseURL 同步到新版；手动 emoji/上传不覆盖。 */
 function resolveBrand(m: Member): string | null {
   if (m.avatarEmoji.startsWith("brand:")) return m.avatarEmoji.slice(6);
   if (!OLD_GLYPHS.has(m.avatarEmoji)) return null;
-  const byName = [...CHAT_PRESETS, ...WORK_PRESET_LIST]
-    .find((x) => x.name.toLowerCase() === m.name.trim().toLowerCase());
+  const byName = findPresetByName(m.name);
   if (byName) return byName.id;
   try { return HOST_BRAND[new URL(m.endpoint).hostname] ?? null; } catch { return null; }
 }
@@ -790,6 +822,8 @@ const BRAND_ICONS: Record<string, string> = {
   opencode: opencodeIcon, openclaw: openclawIcon, hermes: hermesIcon,
   pi: piIcon, "oh-my-pi": piIcon, antigravity: antigravityIcon,
   "copilot-cli": copilotIcon, codebuddy: codebuddyIcon,
+  wenxin: wenxinIcon, doubao: doubaoIcon, mimo: mimoIcon,
+  longcat: longcatIcon, mistral: mistralIcon, muse: museIcon,
 };
 
 const BrandMark = memo(function BrandMark({ id, size = 34 }: { id: string; size?: number }) {
@@ -5116,8 +5150,7 @@ function MemberModal({ member, saving, onClose, onSave, onDelete, onTest }: {
   onTest: (v: Parameters<typeof api.testConnection>[0]) => Promise<TestResult>;
 }) {
   const matchedPreset = member && !member.endpoint && !member.command
-    ? [...CHAT_PRESETS, ...WORK_PRESET_LIST].find(
-        (x) => x.name.toLowerCase() === member.name.trim().toLowerCase())
+    ? findPresetByName(member.name)
     : undefined;
   const [name, setName] = useState(member?.name ?? "");
   const [role, setRole] = useState(member?.role ?? "");
