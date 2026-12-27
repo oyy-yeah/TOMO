@@ -1142,11 +1142,24 @@ function AuthPage({ onDone, onClose }: { onDone: () => void; onClose?: () => voi
   );
 }
 
+/* 设置分类（顶部标签切换）：外观 / 聊天 / Key 池 / 账号 / 数据 */
+type SettingsTab = "appearance" | "chat" | "keys" | "account" | "data";
+const SETTINGS_TABS: { id: SettingsTab; label: string }[] = [
+  { id: "appearance", label: "外观" },
+  { id: "chat", label: "聊天" },
+  { id: "keys", label: "Key 池" },
+  { id: "account", label: "账号" },
+  { id: "data", label: "数据" },
+];
+
+/* 全局提示条类型：成功绿、警告黄、错误红（.notice-bar 系列样式） */
+type NoticeKind = "success" | "warn" | "error";
+
 /* 设置里的账号与邀请码管理：管理员生成邀请码（明文只显示一次）、
  * 查看/撤销邀请码、停用/删除用户、重置密码；注册用户可改密码、退出登录。 */
 function AccountAdminPanel({ mode, username, isAdmin, onNotice, onPreviewAuth, onLoggedOut }: {
   mode: string; username: string | null; isAdmin: boolean;
-  onNotice: (msg: string) => void; onPreviewAuth: () => void; onLoggedOut: () => void;
+  onNotice: (msg: string, kind?: NoticeKind) => void; onPreviewAuth: () => void; onLoggedOut: () => void;
 }) {
   const queryClient = useQueryClient();
   const [newCodes, setNewCodes] = useState<string[]>([]);
@@ -1177,19 +1190,18 @@ function AccountAdminPanel({ mode, username, isAdmin, onNotice, onPreviewAuth, o
       const r = await api.adminCreateInviteCodes({
         count: genCount, label: genLabel.trim(), role: "member", expiresInDays: 30,
       });
-      if (!r.ok) { onNotice(r.error || "生成失败"); return; }
+      if (!r.ok) { onNotice(r.error || "生成失败", "error"); return; }
       setNewCodes(r.codes.map((c) => c.code));
       refreshAdmin();
-    } catch (e) { onNotice(localizeError(e)); } finally { setBusy(false); }
+    } catch (e) { onNotice(localizeError(e), "error"); } finally { setBusy(false); }
   };
   const copyText = async (text: string) => {
-    try { await navigator.clipboard.writeText(text); onNotice("已复制"); }
-    catch { onNotice("复制失败，长按选中手动复制"); }
+    try { await navigator.clipboard.writeText(text); onNotice("已复制", "success"); }
+    catch { onNotice("复制失败，长按选中手动复制", "error"); }
   };
   const smallBtn = "pressable-soft min-h-0 shrink-0 rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-2.5 py-1 text-[12px] font-medium text-[var(--text)] hover:bg-[var(--surface-alt)] disabled:opacity-50";
   return (
     <div>
-      <p className="pt-3 pb-0.5 text-[12px] font-medium text-[var(--faint)]">账号与邀请码</p>
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2">
         <span className="text-[13px] text-[var(--text)]">当前身份</span>
         <span className="text-[12px] text-[var(--dim)]">
@@ -1243,7 +1255,7 @@ function AccountAdminPanel({ mode, username, isAdmin, onNotice, onPreviewAuth, o
                     {state === "可用" && (
                       <button type="button" aria-label={`撤销邀请码 ${inv.id}`} className={`${smallBtn} text-[var(--red)]`}
                         onClick={() => void api.adminRevokeInviteCode({ id: inv.id }).then(refreshAdmin)
-                          .catch((e: unknown) => onNotice(localizeError(e)))}>
+                          .catch((e: unknown) => onNotice(localizeError(e), "error"))}>
                         撤销
                       </button>
                     )}
@@ -1268,8 +1280,8 @@ function AccountAdminPanel({ mode, username, isAdmin, onNotice, onPreviewAuth, o
                     <button type="button" aria-label={`${u.disabled ? "恢复" : "停用"} ${u.username}`}
                       className={`${smallBtn} ${u.disabled ? "" : "text-[var(--red)]"}`}
                       onClick={() => void api.adminSetUserDisabled({ userId: u.id, disabled: !u.disabled })
-                        .then((r) => { if (!r.ok) onNotice(r.error); refreshAdmin(); })
-                        .catch((e: unknown) => onNotice(localizeError(e)))}>
+                        .then((r) => { if (!r.ok) onNotice(r.error, "error"); refreshAdmin(); })
+                        .catch((e: unknown) => onNotice(localizeError(e), "error"))}>
                       {u.disabled ? "恢复" : "停用"}
                     </button>
                     {u.role !== "admin" && (
@@ -1289,11 +1301,11 @@ function AccountAdminPanel({ mode, username, isAdmin, onNotice, onPreviewAuth, o
                         className={`${smallBtn} text-[var(--red)]`}
                         onClick={() => void api.adminDeleteUser({ userId: u.id })
                           .then((r) => {
-                            onNotice(r.ok ? `账号 ${u.username} 已删除` : r.error);
+                            onNotice(r.ok ? `账号 ${u.username} 已删除` : r.error, r.ok ? "success" : "error");
                             if (r.ok) setDeleteFor(null);
                             refreshAdmin();
                           })
-                          .catch((e: unknown) => onNotice(localizeError(e)))}>
+                          .catch((e: unknown) => onNotice(localizeError(e), "error"))}>
                         确认删除
                       </button>
                       <button type="button" aria-label="取消删除账号" className={smallBtn}
@@ -1311,10 +1323,10 @@ function AccountAdminPanel({ mode, username, isAdmin, onNotice, onPreviewAuth, o
                       <button type="button" aria-label="确认重置密码" className={smallBtn}
                         onClick={() => void api.adminResetUserPassword({ userId: u.id, newPassword: resetPw })
                           .then((r) => {
-                            onNotice(r.ok ? "密码已重置，对方需重新登录" : r.error);
+                            onNotice(r.ok ? "密码已重置，对方需重新登录" : r.error, r.ok ? "success" : "error");
                             if (r.ok) { setResetFor(null); setResetPw(""); }
                           })
-                          .catch((e: unknown) => onNotice(localizeError(e)))}>
+                          .catch((e: unknown) => onNotice(localizeError(e), "error"))}>
                         确认
                       </button>
                     </span>
@@ -1337,10 +1349,10 @@ function AccountAdminPanel({ mode, username, isAdmin, onNotice, onPreviewAuth, o
             <button type="button" aria-label="修改密码" className={smallBtn}
               onClick={() => void api.authChangePassword({ currentPassword: curPw, newPassword: newPw })
                 .then((r) => {
-                  onNotice(r.ok ? "密码已修改，其他设备已退出" : r.error);
+                  onNotice(r.ok ? "密码已修改，其他设备已退出" : r.error, r.ok ? "success" : "error");
                   if (r.ok) { setCurPw(""); setNewPw(""); }
                 })
-                .catch((e: unknown) => onNotice(localizeError(e)))}>
+                .catch((e: unknown) => onNotice(localizeError(e), "error"))}>
               改密码
             </button>
           </div>
@@ -1371,7 +1383,7 @@ function AccountAdminPanel({ mode, username, isAdmin, onNotice, onPreviewAuth, o
  * 服务端同样拒绝协作者读/写池。 */
 type KeyPoolItem = ApiResponse<typeof api, "getKeyPool">["items"][number];
 function ProviderKeyRow({ preset, item, onNotice }: {
-  preset: Preset; item?: KeyPoolItem; onNotice: (msg: string) => void;
+  preset: Preset; item?: KeyPoolItem; onNotice: (msg: string, kind?: NoticeKind) => void;
 }) {
   const queryClient = useQueryClient();
   const [value, setValue] = useState("");
@@ -1388,23 +1400,23 @@ function ProviderKeyRow({ preset, item, onNotice }: {
     setBusy(true);
     try {
       const r = await api.saveProviderKey({ providerId: preset.id, apiKey: value.trim() });
-      if (!r.ok) { onNotice(r.error || "保存失败"); return; }
+      if (!r.ok) { onNotice(r.error || "保存失败", "error"); return; }
       setValue("");
       setConfirmDelete(false);
       refresh();
-      onNotice(`${preset.name} 的 Key 已存入 Key 池`);
-    } catch (e) { onNotice(localizeError(e)); } finally { setBusy(false); }
+      onNotice(`${preset.name} 的 Key 已存入 Key 池`, "success");
+    } catch (e) { onNotice(localizeError(e), "error"); } finally { setBusy(false); }
   };
   const remove = async () => {
     if (busy) return;
     setBusy(true);
     try {
       const r = await api.deleteProviderKey({ providerId: preset.id });
-      if (!r.ok) { onNotice(r.error || "删除失败"); return; }
+      if (!r.ok) { onNotice(r.error || "删除失败", "error"); return; }
       setConfirmDelete(false);
       refresh();
-      onNotice(`${preset.name} 的 Key 已删除`);
-    } catch (e) { onNotice(localizeError(e)); } finally { setBusy(false); }
+      onNotice(`${preset.name} 的 Key 已删除`, "success");
+    } catch (e) { onNotice(localizeError(e), "error"); } finally { setBusy(false); }
   };
   const status = !item?.hasKey ? "未填"
     : !item.usable ? "需重填"
@@ -1441,15 +1453,14 @@ function ProviderKeyRow({ preset, item, onNotice }: {
     </div>
   );
 }
-function KeyPoolPanel({ onNotice }: { onNotice: (msg: string) => void }) {
+function KeyPoolPanel({ onNotice }: { onNotice: (msg: string, kind?: NoticeKind) => void }) {
   const pool = useQuery({
     queryKey: ["key-pool"], queryFn: () => api.getKeyPool({}), staleTime: 10000,
   });
   const itemOf = (id: string) => pool.data?.items.find((x) => x.providerId === id);
   return (
     <div>
-      <p className="pt-3 pb-0.5 text-[12px] font-medium text-[var(--faint)]">Key 池</p>
-      <p className="pb-1 text-[11px] font-medium text-[var(--faint)]">聚合服务 · 一把 Key 用多家模型</p>
+      <p className="pt-2.5 pb-1 text-[11px] font-medium text-[var(--faint)]">聚合服务 · 一把 Key 用多家模型</p>
       {AGGREGATORS.map((preset) => (
         <ProviderKeyRow key={preset.id} preset={preset} item={itemOf(preset.id)} onNotice={onNotice} />
       ))}
@@ -1505,13 +1516,16 @@ export function App() {
     queryClient.invalidateQueries({ queryKey: ["usage"] }),
     queryClient.invalidateQueries({ queryKey: ["storage-stats"] }),
   ]);
-  const [notice, setNotice] = useState("");
+  const [notice, setNoticeState] = useState<{ text: string; kind: NoticeKind } | null>(null);
+  const setNotice = useCallback((text: string, kind: NoticeKind = "warn") => {
+    setNoticeState(text ? { text, kind } : null);
+  }, []);
   useEffect(() => {
     if (!notice) return;
-    const t = window.setTimeout(() => setNotice(""), 8000);
+    const t = window.setTimeout(() => setNoticeState(null), 8000);
     return () => window.clearTimeout(t);
   }, [notice]);
-  const onError = (e: unknown) => setNotice(localizeError(e));
+  const onError = (e: unknown) => setNotice(localizeError(e), "error");
   const opts = { onError, onSettled: invalidate };
 
   // 发送走乐观上屏：成功/失败回调在 submitDraft 里按条处理（替换思考提示 / 标失败可重试），不走全局 opts
@@ -1630,6 +1644,8 @@ export function App() {
   };
   const [settings, setSettings] = useState<AppSettings>(loadSettings);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // 设置分类：每次打开默认落在「外观」；各分类保持挂载，切换不丢未保存输入
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("appearance");
   const [authPreview, setAuthPreview] = useState(false);
   // 设置持久化：settingsRef 是最新值，改动即写本地缓存 + 防抖存服务端，关弹窗/切后台时立即 flush
   const settingsRef = useRef(settings);
@@ -1686,7 +1702,7 @@ export function App() {
       queryClient.setQueryData(["usage"], fresh);
       lastUsageRefreshRef.current = Date.now();
     } catch (e) {
-      if (!silent) setNotice(`额度刷新失败：${localizeError(e)}`);
+      if (!silent) setNotice(`额度刷新失败：${localizeError(e)}`, "error");
     } finally {
       usageRefreshingRef.current = false;
       setUsageRefreshing(false);
@@ -2682,7 +2698,7 @@ export function App() {
       }
     }
     if (added.length) setAttachments((prev) => [...prev, ...added].slice(0, 4));
-    if (errors.length) setNotice(errors.join("；"));
+    if (errors.length) setNotice(errors.join("；"), "error");
     inputRef.current?.focus();
   };
   const pasteLongText = async () => {
@@ -2881,7 +2897,7 @@ export function App() {
         setPendingSends((prev) => prev.map((p) => p.id === pending.id
           ? { ...p, status: "failed" as const, error: localizeError(e) } : p));
         if (pending.tab !== activeTabRef.current) {
-          setNotice(`有条消息没发出去：${localizeError(e)}（切回原对话可重试）`);
+          setNotice(`有条消息没发出去：${localizeError(e)}（切回原对话可重试）`, "error");
         }
         void invalidateAll();
       },
@@ -3248,7 +3264,7 @@ export function App() {
               <button type="button" data-confirm-delete aria-label={`确认删除 ${m.name}`}
                 onClick={async () => {
                   try { await deleteBot(m.id); setConfirmDeleteBotId(null); }
-                  catch (e) { setNotice(localizeError(e)); setConfirmDeleteBotId(null); }
+                  catch (e) { setNotice(localizeError(e), "error"); setConfirmDeleteBotId(null); }
                 }}
                 className="shrink-0 rounded-md border border-[var(--border)] bg-[var(--panel-2)] px-1.5 py-1 text-[10px] font-medium text-[var(--red)] hover:bg-[var(--surface-alt)]">确认</button>
             ) : (
@@ -3605,7 +3621,7 @@ export function App() {
       {isOwner && (
       <div className="shrink-0 pt-1">
         <button type="button" aria-label="打开设置" title="设置"
-          onClick={() => { setConfirmClear(false); setConfirmPrune(false); setSettingsOpen(true); setLeftOpen(false); }}
+          onClick={() => { setConfirmClear(false); setConfirmPrune(false); setSettingsTab("appearance"); setSettingsOpen(true); setLeftOpen(false); }}
           className="focus-ring-inset no-hover-tint flex min-h-0 items-center gap-2.5 rounded-xl px-2 py-1.5 text-[13px] font-medium text-[var(--dim)] transition-colors duration-200 hover:bg-[var(--hover)] hover:text-[var(--text)]">
           <Settings size={16} aria-hidden="true" />设置
         </button>
@@ -3778,7 +3794,7 @@ export function App() {
       </div>
       {isOwner && (
       <button type="button" aria-label="打开设置" title="设置"
-        onClick={() => { hideTip(); setConfirmClear(false); setConfirmPrune(false); setSettingsOpen(true); }}
+        onClick={() => { hideTip(); setConfirmClear(false); setConfirmPrune(false); setSettingsTab("appearance"); setSettingsOpen(true); }}
         onMouseEnter={(e) => showTip(e, "设置")} onMouseLeave={hideTip}
         onFocus={(e) => showTip(e, "设置")} onBlur={hideTip}
         className="pressable focus-ring-inset no-hover-tint mt-1 flex h-10 min-h-0 w-10 shrink-0 items-center justify-center rounded-full text-[var(--dim)] hover:bg-[var(--hover)] hover:text-[var(--text)]">
@@ -4536,8 +4552,9 @@ export function App() {
           </div>
 
           {notice && (
-            <div role="status" className="anim-toast flex items-center justify-between gap-2 notice-bar px-4 py-2 text-[13px]">
-              <span>{notice}</span>
+            <div role={notice.kind === "error" ? "alert" : "status"}
+              className={`anim-toast flex items-center justify-between gap-2 notice-bar${notice.kind === "success" ? " notice-bar-success" : notice.kind === "error" ? " notice-bar-error" : ""} px-4 py-2 text-[13px]`}>
+              <span>{notice.text}</span>
               <button type="button" aria-label="关闭提示" onClick={() => setNotice("")} className="flex h-11 w-11 shrink-0 items-center justify-center md:h-8 md:w-8"><X size={15} /></button>
             </div>
           )}
@@ -4850,7 +4867,7 @@ export function App() {
       {authPreview && (
         <div className="app-fixed fixed inset-0 z-[70]">
           <AuthPage onClose={() => setAuthPreview(false)}
-            onDone={() => { setAuthPreview(false); setNotice("已登录（预览）"); void state.refetch(); }} />
+            onDone={() => { setAuthPreview(false); setNotice("已登录（预览）", "success"); void state.refetch(); }} />
         </div>
       )}
       {settingsOpen && isOwner && (
@@ -4858,223 +4875,260 @@ export function App() {
           onClose={() => { flushSettingsSave(); setSettingsOpen(false); setConfirmClear(false); setConfirmPrune(false); }}
           onDismiss={() => { if (confirmClear) setConfirmClear(false); else if (confirmPrune) setConfirmPrune(false); else { flushSettingsSave(); setSettingsOpen(false); } }}>
           {settingsSaveError && <p role="alert" className="pb-2 text-[12px] text-[var(--red)]">{settingsSaveError}</p>}
-          <div className="divide-y divide-[var(--border)]">
+          <div role="tablist" aria-label="设置分类"
+            className="sticky top-0 z-20 -mx-5 bg-[var(--panel-2)] px-5 pt-1 pb-3"
+            onKeyDown={(e) => {
+              if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+              const tabs = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+              const cur = tabs.findIndex((t) => t.getAttribute("aria-selected") === "true");
+              const next = tabs[(cur + (e.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length];
+              next?.focus();
+              next?.click();
+            }}>
+            <div className="flex rounded-lg bg-[var(--field-bg)] p-0.5">
+              {SETTINGS_TABS.map((t) => (
+                <button key={t.id} type="button" role="tab" aria-selected={settingsTab === t.id}
+                  aria-label={`设置分类：${t.label}`}
+                  onClick={(e) => {
+                    setSettingsTab(t.id);
+                    e.currentTarget.closest(".modal-panel")?.scrollTo({ top: 0 });
+                  }}
+                  className={`focus-ring-inset no-hover-tint min-h-0 flex-1 rounded-md px-1 py-1.5 text-[13px] whitespace-nowrap transition-colors duration-200 ${settingsTab === t.id ? "bg-[var(--seg-thumb)] font-medium text-[var(--text)] shadow-[var(--shadow-tip)]" : "text-[var(--dim)] hover:text-[var(--text)]"}`}>
+                  {t.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div role="tabpanel" aria-label="外观" className={settingsTab === "appearance" ? "divide-y divide-[var(--border)]" : "hidden"}>
             {settingRow("外观", segControl("外观", settings.appearance, [
-              { value: "dark", label: "Dark" },
-              { value: "light", label: "Light" },
-              { value: "system", label: "跟随系统" },
-            ], (v) => updateSettings({ appearance: v as Appearance })))}
-            {settingRow("界面缩放", segControl("界面缩放", String(settings.uiScale), [
-              { value: "90", label: "90%" },
-              { value: "100", label: "100%" },
-              { value: "110", label: "110%" },
-              { value: "125", label: "125%" },
-            ], (v) => updateSettings({ uiScale: Number(v) as AppSettings["uiScale"] })))}
-            <p className="pt-3 pb-0.5 text-[12px] font-medium text-[var(--faint)]">个性化</p>
-            {settingRow("你的名字", (
-              <input type="text" aria-label="你的名字" value={settings.userName} maxLength={16}
-                placeholder="怎么称呼你" autoComplete="off"
-                onChange={(e) => updateSettings({ userName: e.target.value })}
-                className="focus-glow w-36 min-w-0 rounded-lg border border-[var(--border)] bg-[var(--field-bg)] px-3 py-1.5 text-[13px] text-[var(--text)] outline-none placeholder:text-[var(--faint)]" />
-            ))}
-            {settingRow("强调色", segControl("强调色", settings.accent, [
-              { value: "neutral", label: "中性" },
-              { value: "ocean", label: "深海蓝" },
-              { value: "violet", label: "紫" },
-            ], (v) => updateSettings({ accent: v as AccentId })))}
-            <div className="py-2.5">
-              <div className="mb-2 flex items-center justify-between">
-                <span className="text-[13px] text-[var(--text)]">壁纸</span>
-                {settings.wallpaper !== "none" && (
-                  <button type="button" aria-label="清除壁纸" onClick={clearWallpaper}
-                    className="focus-ring-inset no-hover-tint min-h-0 rounded-md px-1.5 py-0.5 text-[12px] text-[var(--dim)] hover:bg-[var(--surface-alt)] hover:text-[var(--text)]">
-                    清除
-                  </button>
-                )}
-              </div>
-              <div className="grid grid-cols-4 gap-2" role="group" aria-label="壁纸">
-                <button type="button" aria-label="无壁纸" aria-pressed={settings.wallpaper === "none"}
-                  onClick={() => { setWallpaperError(""); updateSettings({ wallpaper: "none" }); }}
-                  className="focus-ring-inset no-hover-tint group min-h-0 text-left">
-                  <span className={`flex h-12 items-center justify-center rounded-lg border bg-[var(--field-bg)] text-[var(--faint)] transition-shadow ${settings.wallpaper === "none" ? "border-[var(--text)] ring-1 ring-[var(--text)]" : "border-[var(--border)] group-hover:border-[var(--border-strong)]"}`}>
-                    <X size={15} aria-hidden="true" />
-                  </span>
-                  <span className="mt-1 block text-center text-[11px] text-[var(--dim)]">无</span>
-                </button>
-                {WALLPAPER_PRESETS.map((p) => (
-                  <button key={p.id} type="button" aria-label={`壁纸 ${p.name}`} aria-pressed={settings.wallpaper === p.id}
-                    onClick={() => { setWallpaperError(""); updateSettings({ wallpaper: p.id }); }}
-                    className="focus-ring-inset no-hover-tint group min-h-0 text-left">
-                    <span className={`block h-12 rounded-lg border transition-shadow ${settings.wallpaper === p.id ? "border-[var(--text)] ring-1 ring-[var(--text)]" : "border-[var(--border)] group-hover:border-[var(--border-strong)]"}`}
-                      style={{ background: p[theme] }} />
-                    <span className="mt-1 block text-center text-[11px] text-[var(--dim)]">{p.name}</span>
-                  </button>
-                ))}
-                <button type="button" aria-label={customWallpaper ? "自定义壁纸，点按更换" : "上传壁纸图片"}
-                  aria-pressed={settings.wallpaper === "custom"}
-                  onClick={() => wallpaperFileRef.current?.click()}
-                  className="focus-ring-inset no-hover-tint group min-h-0 text-left">
-                  {customWallpaper ? (
-                    <span className={`block h-12 rounded-lg border bg-cover bg-center transition-shadow ${settings.wallpaper === "custom" ? "border-[var(--text)] ring-1 ring-[var(--text)]" : "border-[var(--border)] group-hover:border-[var(--border-strong)]"}`}
-                      style={{ backgroundImage: `url("${customWallpaper}")` }} />
-                  ) : (
-                    <span className="flex h-12 items-center justify-center rounded-lg border border-dashed border-[var(--border-strong)] text-[var(--dim)] group-hover:text-[var(--text)]">
-                      <ImagePlus size={16} aria-hidden="true" />
-                    </span>
+                { value: "dark", label: "Dark" },
+                { value: "light", label: "Light" },
+                { value: "system", label: "跟随系统" },
+              ], (v) => updateSettings({ appearance: v as Appearance })))}
+              {settingRow("界面缩放", segControl("界面缩放", String(settings.uiScale), [
+                { value: "90", label: "90%" },
+                { value: "100", label: "100%" },
+                { value: "110", label: "110%" },
+                { value: "125", label: "125%" },
+              ], (v) => updateSettings({ uiScale: Number(v) as AppSettings["uiScale"] })))}
+              {settingRow("强调色", segControl("强调色", settings.accent, [
+                { value: "neutral", label: "中性" },
+                { value: "ocean", label: "深海蓝" },
+                { value: "violet", label: "紫" },
+              ], (v) => updateSettings({ accent: v as AccentId })))}
+              <div className="py-2.5">
+                <div className="mb-2 flex items-center justify-between">
+                  <span className="text-[13px] text-[var(--text)]">壁纸</span>
+                  {settings.wallpaper !== "none" && (
+                    <button type="button" aria-label="清除壁纸" onClick={clearWallpaper}
+                      className="focus-ring-inset no-hover-tint min-h-0 rounded-md px-1.5 py-0.5 text-[12px] text-[var(--dim)] hover:bg-[var(--surface-alt)] hover:text-[var(--text)]">
+                      清除
+                    </button>
                   )}
-                  <span className="mt-1 block text-center text-[11px] text-[var(--dim)]">{customWallpaper ? "自定义" : "上传"}</span>
+                </div>
+                <div className="grid grid-cols-4 gap-2" role="group" aria-label="壁纸">
+                  <button type="button" aria-label="无壁纸" aria-pressed={settings.wallpaper === "none"}
+                    onClick={() => { setWallpaperError(""); updateSettings({ wallpaper: "none" }); }}
+                    className="focus-ring-inset no-hover-tint group min-h-0 text-left">
+                    <span className={`flex h-12 items-center justify-center rounded-lg border bg-[var(--field-bg)] text-[var(--faint)] transition-shadow ${settings.wallpaper === "none" ? "border-[var(--text)] ring-1 ring-[var(--text)]" : "border-[var(--border)] group-hover:border-[var(--border-strong)]"}`}>
+                      <X size={15} aria-hidden="true" />
+                    </span>
+                    <span className="mt-1 block text-center text-[11px] text-[var(--dim)]">无</span>
+                  </button>
+                  {WALLPAPER_PRESETS.map((p) => (
+                    <button key={p.id} type="button" aria-label={`壁纸 ${p.name}`} aria-pressed={settings.wallpaper === p.id}
+                      onClick={() => { setWallpaperError(""); updateSettings({ wallpaper: p.id }); }}
+                      className="focus-ring-inset no-hover-tint group min-h-0 text-left">
+                      <span className={`block h-12 rounded-lg border transition-shadow ${settings.wallpaper === p.id ? "border-[var(--text)] ring-1 ring-[var(--text)]" : "border-[var(--border)] group-hover:border-[var(--border-strong)]"}`}
+                        style={{ background: p[theme] }} />
+                      <span className="mt-1 block text-center text-[11px] text-[var(--dim)]">{p.name}</span>
+                    </button>
+                  ))}
+                  <button type="button" aria-label={customWallpaper ? "自定义壁纸，点按更换" : "上传壁纸图片"}
+                    aria-pressed={settings.wallpaper === "custom"}
+                    onClick={() => wallpaperFileRef.current?.click()}
+                    className="focus-ring-inset no-hover-tint group min-h-0 text-left">
+                    {customWallpaper ? (
+                      <span className={`block h-12 rounded-lg border bg-cover bg-center transition-shadow ${settings.wallpaper === "custom" ? "border-[var(--text)] ring-1 ring-[var(--text)]" : "border-[var(--border)] group-hover:border-[var(--border-strong)]"}`}
+                        style={{ backgroundImage: `url("${customWallpaper}")` }} />
+                    ) : (
+                      <span className="flex h-12 items-center justify-center rounded-lg border border-dashed border-[var(--border-strong)] text-[var(--dim)] group-hover:text-[var(--text)]">
+                        <ImagePlus size={16} aria-hidden="true" />
+                      </span>
+                    )}
+                    <span className="mt-1 block text-center text-[11px] text-[var(--dim)]">{customWallpaper ? "自定义" : "上传"}</span>
+                  </button>
+                </div>
+                <input ref={wallpaperFileRef} type="file" accept="image/*" className="hidden" aria-label="选择壁纸图片"
+                  onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void onWallpaperFile(f); }} />
+                {wallpaperError && <p role="alert" className="pt-1.5 text-[12px] text-[var(--red)]">{wallpaperError}</p>}
+              </div>
+              {sliderRow("壁纸透明度", settings.wallpaperOpacity, 10, 100, "%",
+                (v) => updateSettings({ wallpaperOpacity: v }))}
+              {sliderRow("壁纸模糊", settings.wallpaperBlur, 0, 24, "px",
+                (v) => updateSettings({ wallpaperBlur: v }))}
+              {sliderRow("侧边栏透明度", settings.sidebarOpacity, 40, 100, "%",
+                (v) => updateSettings({ sidebarOpacity: v }))}
+
+          </div>
+          <div role="tabpanel" aria-label="聊天" className={settingsTab === "chat" ? "divide-y divide-[var(--border)]" : "hidden"}>
+            {settingRow("消息密度", segControl("消息密度", settings.density, [
+                { value: "compact", label: "紧凑" },
+                { value: "cozy", label: "宽松" },
+              ], (v) => updateSettings({ density: v as AppSettings["density"] })))}
+              {settingRow("气泡圆角", segControl("气泡圆角", settings.bubbleRadius, [
+                { value: "small", label: "小" },
+                { value: "medium", label: "中" },
+                { value: "large", label: "大" },
+              ], (v) => updateSettings({ bubbleRadius: v as AppSettings["bubbleRadius"] })))}
+              {settingRow("消息字号", segControl("消息字号", String(settings.fontSize), [
+                { value: "13", label: "小" },
+                { value: "14", label: "中" },
+                { value: "16", label: "大" },
+              ], (v) => updateSettings({ fontSize: Number(v) as AppSettings["fontSize"] })))}
+            {settingRow("默认推理强度", segControl("默认推理强度", settings.defaultEffort,
+                EFFORTS.map((e) => ({ value: e.id, label: e.en })),
+                (v) => { updateSettings({ defaultEffort: v as Effort }); updateCfg({ effort: v as Effort }); }))}
+              <div className="py-2.5">
+                <span className="mb-1.5 block text-[13px] text-[var(--text)]">默认回复 bot</span>
+                <SimpleSelect ariaLabel="默认回复 bot" value={String(settings.defaultBotId ?? "")}
+                  options={[
+                    { value: "", label: "列表最上方" },
+                    ...data.members.filter(isBot).map((m) => ({
+                      value: String(m.id),
+                      label: botConfigured(m) ? m.name : `${m.name}（未配置）`,
+                    })),
+                  ]}
+                  onChange={(v) => {
+                    const id = v === "" ? null : Number(v);
+                    updateSettings({ defaultBotId: id });
+                    const bot = id !== null ? memberById(id) : firstBot;
+                    if (bot && botConfigured(bot) && (!activeRoom || roomMembers.some((m) => m.id === bot.id))) {
+                      updateCfg({ targetId: bot.id, model: bot.model || "" });
+                    }
+                  }} />
+              </div>
+              {settingRow("侧边栏默认", segControl("侧边栏默认", settings.sidebarDefault, [
+                { value: "expanded", label: "展开" },
+                { value: "collapsed", label: "收起" },
+              ], (v) => updateSettings({ sidebarDefault: v as AppSettings["sidebarDefault"] })))}
+              {settingRow("发送快捷键", segControl("发送快捷键", settings.sendKey, [
+                { value: "enter", label: "Enter" },
+                { value: "ctrl-enter", label: "Ctrl+Enter" },
+              ], (v) => updateSettings({ sendKey: v as AppSettings["sendKey"] })))}
+
+          </div>
+          <div role="tabpanel" aria-label="Key 池" className={settingsTab === "keys" ? "" : "hidden"}>
+            <KeyPoolPanel onNotice={setNotice} />
+
+          </div>
+          <div role="tabpanel" aria-label="账号" className={settingsTab === "account" ? "" : "hidden"}>
+              <div className="border-b border-[var(--border)]">
+            {settingRow("你的名字", (
+                  <input type="text" aria-label="你的名字" value={settings.userName} maxLength={16}
+                    placeholder="怎么称呼你" autoComplete="off"
+                    onChange={(e) => updateSettings({ userName: e.target.value })}
+                    className="focus-glow w-36 min-w-0 rounded-lg border border-[var(--border)] bg-[var(--field-bg)] px-3 py-1.5 text-[13px] text-[var(--text)] outline-none placeholder:text-[var(--faint)]" />
+                ))}
+
+              </div>
+            <AccountAdminPanel
+              mode={data.viewer.mode} username={data.viewer.username} isAdmin={data.viewer.isAdmin}
+              onNotice={setNotice}
+              onPreviewAuth={() => { setSettingsOpen(false); setAuthPreview(true); }}
+              onLoggedOut={() => {
+                setSettingsOpen(false);
+                try { localStorage.removeItem(META_CACHE_KEY); localStorage.removeItem(MSG_CACHE_KEY); } catch { /* 忽略 */ }
+                queryClient.clear();
+                void state.refetch();
+              }} />
+
+          </div>
+          <div role="tabpanel" aria-label="数据" className={settingsTab === "data" ? "" : "hidden"}>
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2.5">
+              <span className="text-[13px] text-[var(--text)]">用量</span>
+              <span className="tnum text-[12px] text-[var(--dim)]">
+                {storageStats.data?.allowed
+                  ? `${storageStats.data.messages} 条消息 · ${storageStats.data.conversations} 个单聊 · ${storageStats.data.rooms} 个房间 · ${storageStats.data.attachments} 个附件 · 图片 ${fmtSize(storageStats.data.blobBytes)}`
+                  : storageStats.data ? "只有主人能看"
+                  : storageStats.isError ? "没读到" : "…"}
+              </span>
+            </div>
+            <button type="button" aria-label="导出全部聊天记录为 JSON 文件" disabled={exportChats.isPending}
+              onClick={async () => {
+                try {
+                  const payload = await exportChats.mutateAsync();
+                  if (!payload.allowed) throw new Error(payload.error || "只有主人能导出聊天记录");
+                  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement("a");
+                  a.href = url;
+                  a.download = `tomo-chats-${new Date().toISOString().slice(0, 10)}.json`;
+                  a.click();
+                  window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+                  setNotice("聊天记录已导出", "success");
+                } catch (e) { setNotice(localizeError(e), "error"); }
+              }}
+              className="pressable-soft mt-1 flex w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--panel-2)] py-2.5 text-[13px] font-medium text-[var(--text)] hover:bg-[var(--surface-alt)] disabled:opacity-50">
+              {exportChats.isPending ? "导出中…" : "导出聊天记录"}
+            </button>
+            {confirmPrune ? (
+              <div className="mt-2 flex gap-2">
+                <button type="button" aria-label="确认清理 90 天前的消息" disabled={pruneOldMessages.isPending}
+                  onClick={async () => {
+                    try {
+                      const r = await pruneOldMessages.mutateAsync(90);
+                      setConfirmPrune(false);
+                      void storageStats.refetch();
+                      setNotice(r.deleted > 0 ? `已清理 ${r.deleted} 条旧消息` : "没有可清理的旧消息", r.deleted > 0 ? "success" : "warn");
+                    } catch (e) { setNotice(localizeError(e), "error"); setConfirmPrune(false); }
+                  }}
+                  className="pressable-soft flex-1 rounded-lg border border-[var(--border-strong)] bg-[var(--panel-2)] py-2.5 text-[13px] font-semibold text-[var(--red)] hover:bg-[var(--surface-alt)] disabled:opacity-50">
+                  {pruneOldMessages.isPending ? "清理中…" : "确认清理"}
+                </button>
+                <button type="button" aria-label="取消清理" onClick={() => setConfirmPrune(false)}
+                  className="pressable-soft flex-1 rounded-lg border border-[var(--border)] bg-[var(--panel-2)] py-2.5 text-[13px] font-medium text-[var(--text)] hover:bg-[var(--surface-alt)]">
+                  取消
                 </button>
               </div>
-              <input ref={wallpaperFileRef} type="file" accept="image/*" className="hidden" aria-label="选择壁纸图片"
-                onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void onWallpaperFile(f); }} />
-              {wallpaperError && <p role="alert" className="pt-1.5 text-[12px] text-[var(--red)]">{wallpaperError}</p>}
-            </div>
-            {sliderRow("壁纸透明度", settings.wallpaperOpacity, 10, 100, "%",
-              (v) => updateSettings({ wallpaperOpacity: v }))}
-            {sliderRow("壁纸模糊", settings.wallpaperBlur, 0, 24, "px",
-              (v) => updateSettings({ wallpaperBlur: v }))}
-            {sliderRow("侧边栏透明度", settings.sidebarOpacity, 40, 100, "%",
-              (v) => updateSettings({ sidebarOpacity: v }))}
-            {settingRow("消息密度", segControl("消息密度", settings.density, [
-              { value: "compact", label: "紧凑" },
-              { value: "cozy", label: "宽松" },
-            ], (v) => updateSettings({ density: v as AppSettings["density"] })))}
-            {settingRow("气泡圆角", segControl("气泡圆角", settings.bubbleRadius, [
-              { value: "small", label: "小" },
-              { value: "medium", label: "中" },
-              { value: "large", label: "大" },
-            ], (v) => updateSettings({ bubbleRadius: v as AppSettings["bubbleRadius"] })))}
-            {settingRow("默认推理强度", segControl("默认推理强度", settings.defaultEffort,
-              EFFORTS.map((e) => ({ value: e.id, label: e.en })),
-              (v) => { updateSettings({ defaultEffort: v as Effort }); updateCfg({ effort: v as Effort }); }))}
-            <div className="py-2.5">
-              <span className="mb-1.5 block text-[13px] text-[var(--text)]">默认回复 bot</span>
-              <SimpleSelect ariaLabel="默认回复 bot" value={String(settings.defaultBotId ?? "")}
-                options={[
-                  { value: "", label: "列表最上方" },
-                  ...data.members.filter(isBot).map((m) => ({
-                    value: String(m.id),
-                    label: botConfigured(m) ? m.name : `${m.name}（未配置）`,
-                  })),
-                ]}
-                onChange={(v) => {
-                  const id = v === "" ? null : Number(v);
-                  updateSettings({ defaultBotId: id });
-                  const bot = id !== null ? memberById(id) : firstBot;
-                  if (bot && botConfigured(bot) && (!activeRoom || roomMembers.some((m) => m.id === bot.id))) {
-                    updateCfg({ targetId: bot.id, model: bot.model || "" });
-                  }
-                }} />
-            </div>
-            {settingRow("侧边栏默认", segControl("侧边栏默认", settings.sidebarDefault, [
-              { value: "expanded", label: "展开" },
-              { value: "collapsed", label: "收起" },
-            ], (v) => updateSettings({ sidebarDefault: v as AppSettings["sidebarDefault"] })))}
-            {settingRow("发送快捷键", segControl("发送快捷键", settings.sendKey, [
-              { value: "enter", label: "Enter" },
-              { value: "ctrl-enter", label: "Ctrl+Enter" },
-            ], (v) => updateSettings({ sendKey: v as AppSettings["sendKey"] })))}
-            {settingRow("消息字号", segControl("消息字号", String(settings.fontSize), [
-              { value: "13", label: "小" },
-              { value: "14", label: "中" },
-              { value: "16", label: "大" },
-            ], (v) => updateSettings({ fontSize: Number(v) as AppSettings["fontSize"] })))}
+            ) : (
+              <button type="button" aria-label="清理 90 天前的消息（每个对话最近 50 条保留）" onClick={() => setConfirmPrune(true)}
+                className="pressable-soft mt-2 flex w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--panel-2)] py-2.5 text-[13px] font-medium text-[var(--text)] hover:bg-[var(--surface-alt)]">
+                清理 90 天前的消息
+              </button>
+            )}
+            {confirmClear ? (
+              <div className="mt-3 flex gap-2">
+                <button type="button" aria-label="确认清空所有聊天记录" disabled={clearAllChats.isPending}
+                  onClick={async () => {
+                    try {
+                      await clearAllChats.mutateAsync();
+                      setPendingSends([]);
+                      setDraftMap({}); setAttachMap({});
+                      setMsgAnchor(null); setHighlightMsgId(null);
+                      setOpenConvIds([]);
+                      queryClient.removeQueries({ queryKey: ["messages"] });
+                      try { localStorage.removeItem(MSG_CACHE_KEY); } catch { /* 忽略 */ }
+                      setConfirmClear(false);
+                      setSettingsOpen(false);
+                      setNotice("聊天记录已清空", "success");
+                    } catch (e) { setNotice(localizeError(e), "error"); setConfirmClear(false); }
+                  }}
+                  className="pressable-soft flex-1 rounded-lg border border-[var(--border-strong)] bg-[var(--panel-2)] py-2.5 text-[13px] font-semibold text-[var(--red)] hover:bg-[var(--surface-alt)] disabled:opacity-50">
+                  {clearAllChats.isPending ? "清空中…" : "确认清空"}
+                </button>
+                <button type="button" aria-label="取消清空" onClick={() => setConfirmClear(false)}
+                  className="pressable-soft flex-1 rounded-lg border border-[var(--border)] bg-[var(--panel-2)] py-2.5 text-[13px] font-medium text-[var(--text)] hover:bg-[var(--surface-alt)]">
+                  取消
+                </button>
+              </div>
+            ) : (
+              <button type="button" aria-label="清空所有聊天记录" onClick={() => setConfirmClear(true)}
+                className="pressable-soft mt-3 flex w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--panel-2)] py-2.5 text-[13px] font-medium text-[var(--red)] hover:bg-[var(--surface-alt)]">
+                <Trash2 size={14} aria-hidden="true" />清空所有聊天记录
+              </button>
+            )}
           </div>
-          <KeyPoolPanel onNotice={setNotice} />
-          <AccountAdminPanel
-            mode={data.viewer.mode} username={data.viewer.username} isAdmin={data.viewer.isAdmin}
-            onNotice={setNotice}
-            onPreviewAuth={() => { setSettingsOpen(false); setAuthPreview(true); }}
-            onLoggedOut={() => {
-              setSettingsOpen(false);
-              try { localStorage.removeItem(META_CACHE_KEY); localStorage.removeItem(MSG_CACHE_KEY); } catch { /* 忽略 */ }
-              queryClient.clear();
-              void state.refetch();
-            }} />
-          <p className="pt-3 pb-0.5 text-[12px] font-medium text-[var(--faint)]">存储</p>
-          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2.5">
-            <span className="text-[13px] text-[var(--text)]">用量</span>
-            <span className="tnum text-[12px] text-[var(--dim)]">
-              {storageStats.data?.allowed
-                ? `${storageStats.data.messages} 条消息 · ${storageStats.data.conversations} 个单聊 · ${storageStats.data.rooms} 个房间 · ${storageStats.data.attachments} 个附件 · 图片 ${fmtSize(storageStats.data.blobBytes)}`
-                : storageStats.data ? "只有主人能看"
-                : storageStats.isError ? "没读到" : "…"}
-            </span>
-          </div>
-          <button type="button" aria-label="导出全部聊天记录为 JSON 文件" disabled={exportChats.isPending}
-            onClick={async () => {
-              try {
-                const payload = await exportChats.mutateAsync();
-                if (!payload.allowed) throw new Error(payload.error || "只有主人能导出聊天记录");
-                const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
-                const url = URL.createObjectURL(blob);
-                const a = document.createElement("a");
-                a.href = url;
-                a.download = `tomo-chats-${new Date().toISOString().slice(0, 10)}.json`;
-                a.click();
-                window.setTimeout(() => URL.revokeObjectURL(url), 4000);
-                setNotice("聊天记录已导出");
-              } catch (e) { setNotice(localizeError(e)); }
-            }}
-            className="pressable-soft mt-1 flex w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--panel-2)] py-2.5 text-[13px] font-medium text-[var(--text)] hover:bg-[var(--surface-alt)] disabled:opacity-50">
-            {exportChats.isPending ? "导出中…" : "导出聊天记录"}
-          </button>
-          {confirmPrune ? (
-            <div className="mt-2 flex gap-2">
-              <button type="button" aria-label="确认清理 90 天前的消息" disabled={pruneOldMessages.isPending}
-                onClick={async () => {
-                  try {
-                    const r = await pruneOldMessages.mutateAsync(90);
-                    setConfirmPrune(false);
-                    void storageStats.refetch();
-                    setNotice(r.deleted > 0 ? `已清理 ${r.deleted} 条旧消息` : "没有可清理的旧消息");
-                  } catch (e) { setNotice(localizeError(e)); setConfirmPrune(false); }
-                }}
-                className="pressable-soft flex-1 rounded-lg border border-[var(--border-strong)] bg-[var(--panel-2)] py-2.5 text-[13px] font-semibold text-[var(--red)] hover:bg-[var(--surface-alt)] disabled:opacity-50">
-                {pruneOldMessages.isPending ? "清理中…" : "确认清理"}
-              </button>
-              <button type="button" aria-label="取消清理" onClick={() => setConfirmPrune(false)}
-                className="pressable-soft flex-1 rounded-lg border border-[var(--border)] bg-[var(--panel-2)] py-2.5 text-[13px] font-medium text-[var(--text)] hover:bg-[var(--surface-alt)]">
-                取消
-              </button>
-            </div>
-          ) : (
-            <button type="button" aria-label="清理 90 天前的消息（每个对话最近 50 条保留）" onClick={() => setConfirmPrune(true)}
-              className="pressable-soft mt-2 flex w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--panel-2)] py-2.5 text-[13px] font-medium text-[var(--text)] hover:bg-[var(--surface-alt)]">
-              清理 90 天前的消息
-            </button>
-          )}
-          {confirmClear ? (
-            <div className="mt-3 flex gap-2">
-              <button type="button" aria-label="确认清空所有聊天记录" disabled={clearAllChats.isPending}
-                onClick={async () => {
-                  try {
-                    await clearAllChats.mutateAsync();
-                    setPendingSends([]);
-                    setDraftMap({}); setAttachMap({});
-                    setMsgAnchor(null); setHighlightMsgId(null);
-                    setOpenConvIds([]);
-                    queryClient.removeQueries({ queryKey: ["messages"] });
-                    try { localStorage.removeItem(MSG_CACHE_KEY); } catch { /* 忽略 */ }
-                    setConfirmClear(false);
-                    setSettingsOpen(false);
-                    setNotice("聊天记录已清空");
-                  } catch (e) { setNotice(localizeError(e)); setConfirmClear(false); }
-                }}
-                className="pressable-soft flex-1 rounded-lg border border-[var(--border-strong)] bg-[var(--panel-2)] py-2.5 text-[13px] font-semibold text-[var(--red)] hover:bg-[var(--surface-alt)] disabled:opacity-50">
-                {clearAllChats.isPending ? "清空中…" : "确认清空"}
-              </button>
-              <button type="button" aria-label="取消清空" onClick={() => setConfirmClear(false)}
-                className="pressable-soft flex-1 rounded-lg border border-[var(--border)] bg-[var(--panel-2)] py-2.5 text-[13px] font-medium text-[var(--text)] hover:bg-[var(--surface-alt)]">
-                取消
-              </button>
-            </div>
-          ) : (
-            <button type="button" aria-label="清空所有聊天记录" onClick={() => setConfirmClear(true)}
-              className="pressable-soft mt-3 flex w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--panel-2)] py-2.5 text-[13px] font-medium text-[var(--red)] hover:bg-[var(--surface-alt)]">
-              <Trash2 size={14} aria-hidden="true" />清空所有聊天记录
-            </button>
-          )}
         </Modal>
       )}
       {convRename && canUse && (

@@ -197,11 +197,21 @@ input[type="range"].setting-range {
   pointer-events: none;
 }
 
-/* 顶部提示条（琥珀信号，两套主题适配） */
+/* 顶部提示条（两套主题适配）：默认琥珀=警告，绿=成功，红=错误 */
 .notice-bar {
   background: color-mix(in srgb, var(--amber) 12%, transparent);
   border-bottom: 1px solid color-mix(in srgb, var(--amber) 28%, transparent);
   color: var(--amber);
+}
+.notice-bar-success {
+  background: color-mix(in srgb, var(--green) 12%, transparent);
+  border-bottom-color: color-mix(in srgb, var(--green) 28%, transparent);
+  color: var(--green);
+}
+.notice-bar-error {
+  background: color-mix(in srgb, var(--red) 12%, transparent);
+  border-bottom-color: color-mix(in srgb, var(--red) 28%, transparent);
+  color: var(--red);
 }
 
 @layer base {
