@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type TouchEvent as ReactTouchEvent } from "react";
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type TouchEvent as ReactTouchEvent } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUp, Check, CheckCircle2, ChevronDown, ChevronRight, ChevronUp, ClipboardPaste, ExternalLink, Eye, EyeOff, FileText, Folder, FolderInput, FolderOpen, FolderPlus, GripVertical, Hash, History, ImagePlus, Lightbulb, Loader2,
@@ -36,6 +36,8 @@ import mimoIcon from "./assets/icons/xiaomimimo.svg";
 import longcatIcon from "./assets/icons/longcat-color.svg";
 import mistralIcon from "./assets/icons/mistral-color.svg";
 import museIcon from "./assets/icons/muse-color.svg";
+import openrouterIcon from "./assets/icons/openrouter-color.svg";
+import siliconflowIcon from "./assets/icons/siliconcloud-color.svg";
 import {
   personaDeepseek, personaKimi, personaGlm, personaGpt, personaWenxin,
   personaQwen, personaDoubao, personaMinimax, personaGrok, personaGemini,
@@ -136,6 +138,7 @@ function readMetaCache(): State | undefined {
         personaPreset: m.personaPreset ?? "", speakingStyle: m.speakingStyle ?? "",
         personaCustom: m.personaCustom ?? "", workDuties: m.workDuties ?? "",
         workStyle: m.workStyle ?? "", workCustom: m.workCustom ?? "",
+        keyProvider: m.keyProvider ?? "",
         configured: m.configured ?? m.connectionStatus === "connected",
         missing: Array.isArray(m.missing) ? m.missing : [],
       })),
@@ -149,7 +152,7 @@ function writeMetaCache(meta: State) {
     // 配置字段不落本地缓存（endpoint/命令/目录/说明/Key 存在标记），秒开靠 configured/missing
     members: meta.members.map((m) => ({
       ...m, avatarUrl: null, endpoint: "", command: "", workdir: "",
-      machine: "" as const, accessNote: "", hasApiKey: false, usagePercent: null,
+      machine: "" as const, accessNote: "", hasApiKey: false, keyProvider: "", usagePercent: null,
       personaPreset: "", speakingStyle: "", personaCustom: "",
       workDuties: "", workStyle: "", workCustom: "",
     })),
@@ -730,6 +733,8 @@ type Preset = {
   id: string; name: string; agentType: "chat" | "work";
   accessType?: "vendor" | "local"; endpoint?: string; model?: string; command?: string;
   glyph: string; color: string; hint: string;
+  // 聚合服务（OpenRouter/硅基流动）：一把 Key 选多家模型，模型只从 /models 拉、不预置默认模型名
+  aggregator?: boolean;
 };
 /* 与右侧 15 张 AI 虚拟形象一一对齐（顺序/名称一致，2026-12-26 用户要求）：
  * DeepSeek/Kimi/GLM/GPT/文心/Qwen/豆包/MiniMax/Grok/Gemini/Claude/MiMo/
@@ -753,6 +758,8 @@ const CHAT_PRESETS: Preset[] = [
   { id: "longcat", name: "LongCat", agentType: "chat", accessType: "vendor", endpoint: "https://api.longcat.chat/openai/v1", model: "LongCat-Flash-Chat", glyph: "LC", color: "#b8860b", hint: "美团" },
   { id: "mistral", name: "Mistral", agentType: "chat", accessType: "vendor", endpoint: "https://api.mistral.ai/v1", model: "mistral-large-latest", glyph: "Ms", color: "#ff7000", hint: "Mistral AI" },
   { id: "muse", name: "Muse", agentType: "chat", accessType: "vendor", endpoint: "https://api.meta.ai/v1", model: "muse-spark-1.3", glyph: "Mu", color: "#0082fb", hint: "Meta Model API" },
+  { id: "openrouter", name: "OpenRouter", agentType: "chat", accessType: "vendor", endpoint: "https://openrouter.ai/api/v1", model: "", glyph: "OR", color: "#6467f2", hint: "聚合服务 · 一把 Key 用多家模型", aggregator: true },
+  { id: "siliconflow", name: "硅基流动", agentType: "chat", accessType: "vendor", endpoint: "https://api.siliconflow.cn/v1", model: "", glyph: "SF", color: "#7c3aed", hint: "聚合服务 · 一把 Key 用多家模型", aggregator: true },
   { id: "ollama", name: "本地 Ollama", agentType: "chat", accessType: "local", endpoint: "http://localhost:11434/v1", model: "qwen3:8b", glyph: "🦙", color: "#26262b", hint: "本机模型，无需 Key" },
   { id: "custom-chat", name: "自定义聊天 AI", agentType: "chat", accessType: "vendor", endpoint: "", model: "", glyph: "🤖", color: "#334155", hint: "自己填 baseURL" },
 ];
@@ -760,11 +767,30 @@ const CHAT_PRESETS: Preset[] = [
 const PRESET_NAME_ALIASES: Record<string, string> = {
   openai: "openai", "通义千问": "qwen", "智谱 glm": "glm", "智谱": "glm",
   "文心一言": "wenxin", ernie: "wenxin", doubao: "doubao",
+  siliconflow: "siliconflow", siliconcloud: "siliconflow",
 };
 function findPresetByName(name: string): Preset | undefined {
   const key = name.trim().toLowerCase();
   return [...CHAT_PRESETS, ...WORK_PRESET_LIST].find((x) => x.name.toLowerCase() === key)
     ?? [...CHAT_PRESETS, ...WORK_PRESET_LIST].find((x) => x.id === PRESET_NAME_ALIASES[key]);
+}
+/* Key 池服务商 = 全部厂商聊天预设（含聚合服务），本地 Ollama 无 Key、自定义单独填。
+ * 与服务端 PROVIDERS 注册表一一对应（id/官方 endpoint 一致）。 */
+const POOL_PROVIDERS: Preset[] = CHAT_PRESETS.filter(
+  (x) => x.accessType === "vendor" && x.id !== "custom-chat" && x.endpoint);
+const AGGREGATORS: Preset[] = POOL_PROVIDERS.filter((x) => x.aggregator);
+const providerByIdClient = (id: string): Preset | undefined =>
+  POOL_PROVIDERS.find((x) => x.id === id);
+/** endpoint 属于哪个池服务商（按官方 host 认）：改成镜像/自定义地址就不算，池 Key 不外借。 */
+function providerForEndpoint(endpoint: string): Preset | undefined {
+  try {
+    const raw = endpoint.trim();
+    if (!raw) return undefined;
+    const url = new URL(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(raw) ? raw : `https://${raw}`);
+    return POOL_PROVIDERS.find((x) => {
+      try { return new URL(x.endpoint ?? "").origin === url.origin; } catch { return false; }
+    });
+  } catch { return undefined; }
 }
 const WORK_PRESET_LIST: Preset[] = [
   { id: "claude-code", name: "Claude Code", agentType: "work", command: "claude", glyph: "✳", color: "#d97757", hint: "CLI" },
@@ -793,7 +819,7 @@ function PresetAvatar({ preset, size = 34 }: { preset: Preset; size?: number }) 
 }
 
 /* ---------- 品牌头像：LobeHub Icons（icons.lobehub.com / @lobehub/icons-static-svg）官方图标，构建时拷入 assets，离线可用 ---------- */
-const OLD_GLYPHS = new Set(["DS", "◎", "✳", "✦", "K", "Q", "G", "M", "X", "🦙", "⬡", "T", "W", "▣", "🦞", "H", "π", "A", "C", "Z", "🤖", "文", "豆", "Mi", "LC", "Ms", "Mu"]);
+const OLD_GLYPHS = new Set(["DS", "◎", "✳", "✦", "K", "Q", "G", "M", "X", "🦙", "⬡", "T", "W", "▣", "🦞", "H", "π", "A", "C", "Z", "🤖", "文", "豆", "Mi", "LC", "Ms", "Mu", "OR", "SF"]);
 const HOST_BRAND: Record<string, string> = {
   "api.deepseek.com": "deepseek", "api.openai.com": "openai", "api.anthropic.com": "claude",
   "generativelanguage.googleapis.com": "gemini", "api.moonshot.cn": "kimi",
@@ -802,6 +828,8 @@ const HOST_BRAND: Record<string, string> = {
   "qianfan.baidubce.com": "wenxin", "ark.cn-beijing.volces.com": "doubao",
   "api.xiaomimimo.com": "mimo", "api.longcat.chat": "longcat",
   "api.mistral.ai": "mistral", "api.meta.ai": "muse",
+  "openrouter.ai": "openrouter",
+  "api.siliconflow.cn": "siliconflow", "api.siliconflow.com": "siliconflow",
 };
 /** 成员头像对应的品牌：预设存 brand:<id>；旧版字形头像按名称/baseURL 同步到新版；手动 emoji/上传不覆盖。 */
 function resolveBrand(m: Member): string | null {
@@ -827,6 +855,7 @@ const BRAND_ICONS: Record<string, string> = {
   "copilot-cli": copilotIcon, codebuddy: codebuddyIcon,
   wenxin: wenxinIcon, doubao: doubaoIcon, mimo: mimoIcon,
   longcat: longcatIcon, mistral: mistralIcon, muse: museIcon,
+  openrouter: openrouterIcon, siliconflow: siliconflowIcon,
 };
 
 const BrandMark = memo(function BrandMark({ id, size = 34 }: { id: string; size?: number }) {
@@ -1330,6 +1359,106 @@ function AccountAdminPanel({ mode, username, isAdmin, onNotice, onPreviewAuth, o
           className="pressable-soft mt-1 flex w-full items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--panel-2)] py-2.5 text-[13px] font-medium text-[var(--text)] hover:bg-[var(--surface-alt)]">
           预览登录 / 注册页
         </button>
+      )}
+    </div>
+  );
+}
+
+
+/* 设置里的 Key 池：按服务商统一存一份 Key（服务端加密、不回显），
+ * 建 bot 选服务商自动带出；聚合服务（OpenRouter/硅基流动）一把 Key
+ * 可建多个不同模型的 bot。只在主人设置里出现，协作者看不到本面板，
+ * 服务端同样拒绝协作者读/写池。 */
+type KeyPoolItem = ApiResponse<typeof api, "getKeyPool">["items"][number];
+function ProviderKeyRow({ preset, item, onNotice }: {
+  preset: Preset; item?: KeyPoolItem; onNotice: (msg: string) => void;
+}) {
+  const queryClient = useQueryClient();
+  const [value, setValue] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: ["key-pool"] });
+    void queryClient.invalidateQueries({ queryKey: ["state"] });
+    void queryClient.invalidateQueries({ queryKey: ["usage"] });
+    void queryClient.invalidateQueries({ queryKey: ["models"] });
+  };
+  const save = async () => {
+    if (busy || !value.trim()) return;
+    setBusy(true);
+    try {
+      const r = await api.saveProviderKey({ providerId: preset.id, apiKey: value.trim() });
+      if (!r.ok) { onNotice(r.error || "保存失败"); return; }
+      setValue("");
+      setConfirmDelete(false);
+      refresh();
+      onNotice(`${preset.name} 的 Key 已存入 Key 池`);
+    } catch (e) { onNotice(localizeError(e)); } finally { setBusy(false); }
+  };
+  const remove = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const r = await api.deleteProviderKey({ providerId: preset.id });
+      if (!r.ok) { onNotice(r.error || "删除失败"); return; }
+      setConfirmDelete(false);
+      refresh();
+      onNotice(`${preset.name} 的 Key 已删除`);
+    } catch (e) { onNotice(localizeError(e)); } finally { setBusy(false); }
+  };
+  const status = !item?.hasKey ? "未填"
+    : !item.usable ? "需重填"
+    : item.botCount > 0 ? `已填 · ${item.botCount} 个 bot 在用` : "已填";
+  const smallBtn = "pressable-soft min-h-0 shrink-0 rounded-lg border border-[var(--border)] bg-[var(--panel-2)] px-2.5 py-1.5 text-[12px] font-medium text-[var(--text)] hover:bg-[var(--surface-alt)] disabled:opacity-50";
+  return (
+    <div className="flex items-center gap-2 py-1">
+      <BrandMark id={preset.id} size={24} />
+      <span className="w-[76px] shrink-0">
+        <span className="block truncate text-[13px] leading-tight font-medium text-[var(--text)]">{preset.name}</span>
+        <span className={`block truncate text-[11px] leading-tight ${item?.hasKey && item.usable ? "text-[var(--green)]" : item?.hasKey ? "text-[var(--red)]" : "text-[var(--faint)]"}`}>{status}</span>
+      </span>
+      <input type="password" autoComplete="off" aria-label={`${preset.name} API Key`}
+        {...FIELDS.saveProviderKey.apiKey} value={value}
+        placeholder={item?.hasKey ? "已填，输入新 Key 替换" : "填入 Key"}
+        onChange={(e) => setValue(e.target.value)}
+        onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); void save(); } }}
+        className="min-w-0 flex-1 rounded-lg border border-[var(--border)] bg-[var(--field-bg)] px-2.5 py-1.5 text-[13px] text-[var(--text)] outline-none placeholder:text-[var(--faint)]" />
+      <button type="button" aria-label={`保存 ${preset.name} 的 Key 到 Key 池`}
+        disabled={busy || !value.trim()} onClick={() => void save()} className={smallBtn}>
+        {busy ? "存…" : "保存"}
+      </button>
+      {item?.hasKey && (confirmDelete ? (
+        <button type="button" aria-label={`确认删除 ${preset.name} 的 Key`}
+          disabled={busy} onClick={() => void remove()} className={`${smallBtn} text-[var(--red)]`}>
+          确认删除
+        </button>
+      ) : (
+        <button type="button" aria-label={`删除 ${preset.name} 的 Key`}
+          onClick={() => setConfirmDelete(true)} className={`${smallBtn} text-[var(--red)]`}>
+          删除
+        </button>
+      ))}
+    </div>
+  );
+}
+function KeyPoolPanel({ onNotice }: { onNotice: (msg: string) => void }) {
+  const pool = useQuery({
+    queryKey: ["key-pool"], queryFn: () => api.getKeyPool({}), staleTime: 10000,
+  });
+  const itemOf = (id: string) => pool.data?.items.find((x) => x.providerId === id);
+  return (
+    <div>
+      <p className="pt-3 pb-0.5 text-[12px] font-medium text-[var(--faint)]">Key 池</p>
+      <p className="pb-1 text-[11px] font-medium text-[var(--faint)]">聚合服务 · 一把 Key 用多家模型</p>
+      {AGGREGATORS.map((preset) => (
+        <ProviderKeyRow key={preset.id} preset={preset} item={itemOf(preset.id)} onNotice={onNotice} />
+      ))}
+      <p className="pt-2 pb-1 text-[11px] font-medium text-[var(--faint)]">各厂商</p>
+      {POOL_PROVIDERS.filter((x) => !x.aggregator).map((preset) => (
+        <ProviderKeyRow key={preset.id} preset={preset} item={itemOf(preset.id)} onNotice={onNotice} />
+      ))}
+      {pool.isError && (
+        <p role="alert" className="pt-1 text-[12px] text-[var(--red)]">Key 池没读到，稍后再打开设置</p>
       )}
     </div>
   );
@@ -4851,6 +4980,7 @@ export function App() {
               { value: "16", label: "大" },
             ], (v) => updateSettings({ fontSize: Number(v) as AppSettings["fontSize"] })))}
           </div>
+          <KeyPoolPanel onNotice={setNotice} />
           <AccountAdminPanel
             mode={data.viewer.mode} username={data.viewer.username} isAdmin={data.viewer.isAdmin}
             onNotice={setNotice}
@@ -5217,6 +5347,17 @@ function MemberModal({ member, saving, onClose, onSave, onDelete, onTest }: {
   const [fetchAttempted, setFetchAttempted] = useState(false);
   const [apiKey, setApiKey] = useState("");
   const [clearApiKey, setClearApiKey] = useState(false);
+  /* Key 来源：pool = 用 Key 池里该服务商的 Key（建 bot 自动带出，不用逐个填）；
+   * own = 这个 bot 单独填。已用池的 bot 打开即 pool；选了厂商预设默认 pool，
+   * 池里还没填时可在弹窗里填一次、保存时存入池。 */
+  const queryClient = useQueryClient();
+  const poolQuery = useQuery({
+    queryKey: ["key-pool"], queryFn: () => api.getKeyPool({}), staleTime: 10000,
+  });
+  const [keySource, setKeySource] = useState<"pool" | "own">(
+    member?.keyProvider || (!member?.hasApiKey && matchedPreset?.accessType === "vendor"
+      && providerByIdClient(matchedPreset.id)) ? "pool" : "own");
+  const [poolKeyInput, setPoolKeyInput] = useState("");
   const [command, setCommand] = useState(member?.command || matchedPreset?.command || "");
   const [workdir, setWorkdir] = useState(member?.workdir ?? "");
   const [machine, setMachine] = useState<Member["machine"]>(member?.machine ?? "");
@@ -5241,6 +5382,15 @@ function MemberModal({ member, saving, onClose, onSave, onDelete, onTest }: {
   const [showPersonas, setShowPersonas] = useState(false);
   const [error, setError] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const poolProvider = agentType === "chat" && accessType === "vendor"
+    ? providerForEndpoint(endpoint) : undefined;
+  const poolItem = poolProvider
+    ? poolQuery.data?.items.find((x) => x.providerId === poolProvider.id) : undefined;
+  const poolHasKey = !!poolItem?.hasKey && poolItem.usable;
+  const usingPool = keySource === "pool" && !!poolProvider;
+  const hasKeyEffective = accessType === "local" || (usingPool
+    ? poolHasKey || !!poolKeyInput.trim()
+    : !!apiKey.trim() || (!!member?.hasApiKey && !member.keyProvider && !clearApiKey));
 
   const pickAvatarImage = (file: File | undefined) => {
     if (!file) return;
@@ -5269,6 +5419,7 @@ function MemberModal({ member, saving, onClose, onSave, onDelete, onTest }: {
     img.onerror = () => { setError("图片读取失败，换一张试试"); URL.revokeObjectURL(url); };
     img.src = url;
   };
+  const presetClickedRef = useRef(false);
   const applyPreset = (preset: Preset) => {
     setPresetId(preset.id);
     setTestResult(null);
@@ -5282,9 +5433,15 @@ function MemberModal({ member, saving, onClose, onSave, onDelete, onTest }: {
     setAvatarBase64("");
     setClearAvatarImage(true);
     if (!description.trim()) setDescription(preset.hint);
+    presetClickedRef.current = true;
     if (preset.agentType === "chat") {
       setAccessType(preset.accessType ?? "vendor");
       setEndpoint(preset.endpoint ?? "");
+      // 厂商预设默认用 Key 池（聚合服务一把 Key 建多个 bot）；本地/自定义单独填
+      setKeySource(preset.accessType === "vendor" && providerByIdClient(preset.id) ? "pool" : "own");
+      setPoolKeyInput("");
+      setApiKey("");
+      setClearApiKey(false);
       // 模型等填好 Key 拉取后下拉选，预设默认只作拉取后的自动选中建议
       setSuggestedModel(preset.model ?? "");
       setModel("");
@@ -5300,8 +5457,10 @@ function MemberModal({ member, saving, onClose, onSave, onDelete, onTest }: {
   const fetchModels = async (manual = true) => {
     if (fetchingModels) return;
     if (!endpoint.trim()) { if (manual) setModelsError("先填 baseURL，再拉取模型"); return; }
-    if (accessType !== "local" && !apiKey.trim() && !(member?.hasApiKey && !clearApiKey)) {
-      if (manual) setModelsError("先填 API Key，再拉取模型");
+    if (accessType !== "local" && !hasKeyEffective) {
+      if (manual) setModelsError(usingPool
+        ? `先填 ${poolProvider?.name ?? ""} 的 Key（保存后存入 Key 池），再拉取模型`
+        : "先填 API Key，再拉取模型");
       return;
     }
     setFetchingModels(true);
@@ -5330,7 +5489,10 @@ function MemberModal({ member, saving, onClose, onSave, onDelete, onTest }: {
       const r = await api.listModels({
         memberId: member?.id ?? null,
         endpoint: endpoint.trim(),
-        apiKey: accessType === "local" || clearApiKey ? "" : apiKey.trim(),
+        apiKey: accessType === "local" ? ""
+          : usingPool ? poolKeyInput.trim()
+          : clearApiKey ? "" : apiKey.trim(),
+        keyProvider: usingPool && poolProvider ? poolProvider.id : "",
         accessType,
       });
       if (r.ok) {
@@ -5359,6 +5521,19 @@ function MemberModal({ member, saving, onClose, onSave, onDelete, onTest }: {
     // 只在弹窗打开时跑一次
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  /* 点了厂商预设且池里已有 Key：自动拉模型列表，选模型即可，不用再填 Key */
+  const presetFetchRef = useRef("");
+  useEffect(() => {
+    if (!presetClickedRef.current || !presetId) return;
+    const key = `${presetId}|${endpoint}`;
+    if (presetFetchRef.current === key) return;
+    if (usingPool && poolHasKey && endpoint.trim()) {
+      presetFetchRef.current = key;
+      void fetchModels(false);
+    }
+    // fetchModels 闭包取当前状态即可，不进依赖防重复拉取
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [presetId, endpoint, usingPool, poolHasKey]);
   const testBtnRef = useRef<HTMLButtonElement>(null);
   const runTest = async () => {
     if (testing) return;
@@ -5390,7 +5565,11 @@ function MemberModal({ member, saving, onClose, onSave, onDelete, onTest }: {
       const r = await onTest({
         memberId: member?.id ?? null,
         endpoint: endpoint.trim(), model: model.trim(),
-        apiKey: accessType === "local" || clearApiKey ? "" : apiKey.trim(), accessType,
+        apiKey: accessType === "local" ? ""
+          : usingPool ? poolKeyInput.trim()
+          : clearApiKey ? "" : apiKey.trim(),
+        keyProvider: usingPool && poolProvider ? poolProvider.id : "",
+        accessType,
       });
       setTestResult(r);
     } catch (e) {
@@ -5404,19 +5583,30 @@ function MemberModal({ member, saving, onClose, onSave, onDelete, onTest }: {
     if (saving) return;
     if (!name.trim()) { setError("名称不能为空"); return; }
     // baseURL 和 Key 都填了就差选模型：拦下提示先拉取选择；没填 Key 时允许先存为待接入
-    if (agentType === "chat" && endpoint.trim() && !model
-      && (accessType === "local" || apiKey.trim() || (member?.hasApiKey && !clearApiKey))) {
+    if (agentType === "chat" && endpoint.trim() && !model && hasKeyEffective) {
       setError("先点「拉取模型」，从下拉里选一个模型再保存");
       return;
     }
     setError("");
     try {
+      // 池里还没填、弹窗里填了：先存入 Key 池（加密存服务端），bot 再引用它
+      const inlinePoolKey = poolKeyInput.trim();
+      if (usingPool && poolProvider && inlinePoolKey.length > 0) {
+        const r = await api.saveProviderKey({
+          providerId: poolProvider.id, apiKey: inlinePoolKey,
+        });
+        if (!r.ok) throw new Error(r.error || "Key 存入池失败");
+        setPoolKeyInput("");
+        void queryClient.invalidateQueries({ queryKey: ["key-pool"] });
+      }
       await onSave({
         id: member?.id ?? null, name: name.trim(), role: role.trim(), description: description.trim(),
         agentType, accessType: agentType === "chat" ? accessType : "manual",
         connectionStatus: member?.connectionStatus ?? "pending",
         endpoint: endpoint.trim(), model: model.trim(),
-        apiKey: accessType === "local" ? "" : apiKey.trim(), clearApiKey,
+        apiKey: accessType === "local" || usingPool ? "" : apiKey.trim(),
+        clearApiKey: usingPool ? false : clearApiKey,
+        keyProvider: usingPool && poolProvider ? poolProvider.id : "",
         command: command.trim(), workdir: workdir.trim(), machine, accessNote: accessNote.trim(),
         personaPreset, speakingStyle, personaCustom: personaCustom.trim(),
         workDuties: workDuties.trim(), workStyle, workCustom: workCustom.trim(),
@@ -5461,6 +5651,13 @@ function MemberModal({ member, saving, onClose, onSave, onDelete, onTest }: {
       <div className="slim-scroll max-h-[200px] overflow-y-auto rounded-lg border border-[var(--border)] bg-[var(--field-bg)] p-1.5 md:max-h-[calc(92dvh/var(--ui-scale,1)-170px)]" role="listbox" aria-label="AI 预设库">
         <p className="px-2 pt-1 pb-1 text-[11px] font-medium text-[var(--faint)]">聊天 AI</p>
         {CHAT_PRESETS.map((preset) => (
+          <Fragment key={preset.id}>
+          {preset.id === "openrouter" && (
+            <p key="agg-head" className="px-2 pt-2.5 pb-1 text-[11px] font-medium text-[var(--faint)]">聚合服务 · 一把 Key</p>
+          )}
+          {preset.id === "ollama" && (
+            <p key="local-head" className="px-2 pt-2.5 pb-1 text-[11px] font-medium text-[var(--faint)]">本地 / 自定义</p>
+          )}
           <button key={preset.id} type="button" role="option" aria-selected={presetId === preset.id}
             aria-label={`选择预设 ${preset.name}`} onClick={() => applyPreset(preset)}
             className={`focus-ring-inset no-hover-tint flex min-h-0 w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left ${presetId === preset.id ? "bg-[var(--hover)]" : "hover:bg-[var(--hover)]"}`}>
@@ -5470,6 +5667,7 @@ function MemberModal({ member, saving, onClose, onSave, onDelete, onTest }: {
               {preset.endpoint && <span className="block truncate text-[11px] leading-tight text-[var(--faint)]">{preset.endpoint}</span>}
             </span>
           </button>
+          </Fragment>
         ))}
         <p className="px-2 pt-2.5 pb-1 text-[11px] font-medium text-[var(--faint)]">工作 agent</p>
         {WORK_PRESET_LIST.map((preset) => (
@@ -5670,14 +5868,58 @@ function MemberModal({ member, saving, onClose, onSave, onDelete, onTest }: {
             </p>
           ) : (
             <>
-              <label className={`${labelCls} mt-3`} htmlFor="member-apikey">API Key</label>
-              <input id="member-apikey" {...FIELDS.saveMember.apiKey} type="password" autoComplete="off" value={apiKey}
-                onChange={(e) => {
-                  setApiKey(e.target.value); setTestResult(null);
-                  setFetchedModels(null); setModelsError("");
-                }}
-                placeholder={member?.hasApiKey ? "已保存，留空不修改" : "sk-…"}
-                className={inputCls} />
+              <div className="mt-3 flex items-center justify-between gap-2">
+                <label className={labelCls} htmlFor={usingPool ? "member-poolkey" : "member-apikey"}>API Key</label>
+                {poolProvider && (
+                  <div className="flex rounded-lg bg-[var(--field-bg)] p-0.5" role="group" aria-label="API Key 来源">
+                    {([
+                      { key: "pool" as const, label: "Key 池" },
+                      { key: "own" as const, label: "单独填写" },
+                    ]).map(({ key, label }) => (
+                      <button key={key} type="button" aria-pressed={keySource === key}
+                        aria-label={`API Key 来源：${label}`}
+                        onClick={() => {
+                          setKeySource(key); setTestResult(null);
+                          setFetchedModels(null); setModelsError(""); setFetchAttempted(false);
+                          if (model) setSuggestedModel(model);
+                          setModel("");
+                        }}
+                        className={`min-h-0 rounded-md px-2.5 py-1 text-[12px] font-medium ${keySource === key ? "bg-[var(--seg-thumb)] text-[var(--text)] shadow-sm" : "text-[var(--dim)] hover:text-[var(--text)]"}`}>
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+              {usingPool && poolProvider ? (
+                <div>
+                  <div className="flex items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--field-bg)] px-2.5 py-2">
+                    <BrandMark id={poolProvider.id} size={24} />
+                    <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-[var(--text)]">{poolProvider.name}</span>
+                    <span className={`shrink-0 text-[12px] ${poolHasKey ? "text-[var(--green)]" : "text-[var(--amber)]"}`}>
+                      {poolQuery.isLoading ? "读取中…" : poolHasKey ? "Key 池已填" : poolItem?.hasKey ? "需重填" : "Key 池未填"}
+                    </span>
+                  </div>
+                  {!poolHasKey && (
+                    <input id="member-poolkey" {...FIELDS.saveProviderKey.apiKey} type="password" autoComplete="off"
+                      value={poolKeyInput} aria-label={`${poolProvider.name} API Key（存入 Key 池）`}
+                      onChange={(e) => {
+                        setPoolKeyInput(e.target.value); setTestResult(null);
+                        setFetchedModels(null); setModelsError("");
+                      }}
+                      placeholder={`填入 ${poolProvider.name} Key，保存后存入 Key 池`}
+                      className={`${inputCls} mt-2`} />
+                  )}
+                </div>
+              ) : (
+                <input id="member-apikey" {...FIELDS.saveMember.apiKey} type="password" autoComplete="off" value={apiKey}
+                  onChange={(e) => {
+                    setApiKey(e.target.value); setTestResult(null);
+                    setFetchedModels(null); setModelsError("");
+                  }}
+                  placeholder={member?.hasApiKey && !member.keyProvider ? "已保存，留空不修改" : "sk-…"}
+                  className={inputCls} />
+              )}
             </>
           )}
           <span className={`${labelCls} mt-3`}>模型</span>
@@ -5710,7 +5952,7 @@ function MemberModal({ member, saving, onClose, onSave, onDelete, onTest }: {
               <span>{modelsError}</span>
             </p>
           )}
-          {accessType !== "local" && member?.hasApiKey && (
+          {accessType !== "local" && !usingPool && member?.hasApiKey && !member.keyProvider && (
             <label className="mt-2 flex items-center gap-2 text-[12px] text-[var(--dim)]">
               <input type="checkbox" checked={clearApiKey} onChange={(e) => setClearApiKey(e.target.checked)} className="accent-[var(--btn-bg)]" />
               清除已保存的 API Key

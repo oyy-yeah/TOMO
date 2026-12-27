@@ -1,7 +1,7 @@
 // Postgres 版表结构：与 server/src/schema.ts（SQLite，Muse 空间）一一对应，
 // 独立部署构建时由 standalone/build.mjs 把 actions.ts 的 ./schema 重定向到这里。
 // 字段名/默认值/枚举与 SQLite 版保持一致，业务代码不感知方言。
-import { boolean, index, integer, pgTable, serial, text, timestamp } from "drizzle-orm/pg-core";
+import { boolean, index, integer, pgTable, serial, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 
 const ts = (name: string) => timestamp(name, { mode: "date", withTimezone: true });
 
@@ -27,6 +27,7 @@ export const members = pgTable("members", {
   endpoint: text("endpoint").notNull().default(""),
   model: text("model").notNull().default(""),
   apiKey: text("api_key").notNull().default(""),
+  keyProvider: text("key_provider").notNull().default(""),
   command: text("command").notNull().default(""),
   workdir: text("workdir").notNull().default(""),
   machine: text("machine", { enum: ["local", "server", ""] }).notNull().default(""),
@@ -45,6 +46,24 @@ export const members = pgTable("members", {
   avatarColor: text("avatar_color").notNull().default(""),
   avatarBlobKey: text("avatar_blob_key").notNull().default(""),
   sortOrder: integer("sort_order").notNull().default(0),
+  createdAt: ts("created_at").notNull().$defaultFn(() => new Date()),
+});
+
+export const providerKeys = pgTable("provider_keys", {
+  id: serial("id").primaryKey(),
+  ownerKey: text("owner_key").notNull().default("owner"),
+  providerId: text("provider_id").notNull(),
+  endpoint: text("endpoint").notNull().default(""),
+  keyCipher: text("key_cipher").notNull(),
+  createdAt: ts("created_at").notNull().$defaultFn(() => new Date()),
+  updatedAt: ts("updated_at").notNull().$defaultFn(() => new Date()),
+}, (t) => [
+  uniqueIndex("provider_keys_owner_provider_uidx").on(t.ownerKey, t.providerId),
+]);
+
+export const keyVault = pgTable("key_vault", {
+  id: integer("id").primaryKey(),
+  masterKey: text("master_key").notNull(),
   createdAt: ts("created_at").notNull().$defaultFn(() => new Date()),
 });
 

@@ -20,6 +20,9 @@ services:
       # 首批邀请码的 SHA-256 哈希（逗号分隔，可带 :admin:90 / :member:7 角色与天数），
       # 明文只线下保管，勿写进仓库；邀请码表非空后不再种子
       TOMO_INVITE_CODE_HASHES: ${TOMO_INVITE_CODE_HASHES:-}
+      # Key 池加密主密钥（可选）：填了就用它加密池里的 API Key，务必长期保管、
+      # 改了旧池 Key 解不开需重填；不填则服务端随机生成存数据库 key_vault 表
+      TOMO_KEY_ENCRYPTION_SECRET: ${TOMO_KEY_ENCRYPTION_SECRET:-}
     depends_on:
       postgres:
         condition: service_healthy

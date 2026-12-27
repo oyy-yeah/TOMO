@@ -10,6 +10,8 @@ const memberSchema = z.object({
   connectionStatus: z.enum(["connected", "pending", "manual"]),
   presence: z.enum(["online", "standby"]),
   endpoint: z.string(), model: z.string(), hasApiKey: z.boolean(),
+  // Key 来源服务商 id（'' = 单独填的 Key；非空 = 用 Key 池里该服务商的 Key），主人专属下发
+  keyProvider: z.string(),
   command: z.string(), workdir: z.string(),
   machine: z.enum(["local", "server", ""]), accessNote: z.string(),
   // 性格角色设定（聊天 bot）与工作设定（工作 agent），主人专属下发
@@ -390,6 +392,152 @@ function missingText(m: Parameters<typeof missingConfig>[0]): string {
   return `差：${missingConfig(m).join("、")}`;
 }
 
+
+/* ---------- Key 池（按服务商统一存一份 Key）+ 聚合服务 ----------
+ * 服务商注册表：id 与客户端预设一致，endpoint 为官方 OpenAI 兼容地址。
+ * openrouter / siliconflow 是聚合服务：一把 Key 可选多家模型（模型列表
+ * 仍从其 /models 实时拉取，不手写模型名），建多个 bot 共用同一把池 Key。
+ * bot 用池时 members.key_provider 记服务商 id、api_key 清空，调用前服务端
+ * 解密池 Key 注入（resolveMembers），bot 本身不复制一份，池里换 Key 全员生效。
+ * 池 Key 以 AES-GCM 加密存 provider_keys.key_cipher，明文永不下发前端、
+ * 不进日志与导出；主密钥优先 TOMO_KEY_ENCRYPTION_SECRET 环境变量（独立部署），
+ * 否则服务端随机生成存 key_vault（永不下发）。按 owner_key 隔离：
+ * 注册用户只见自己的池，协作者（use）无权读/写池、也拿不到池内容。 */
+const PROVIDERS: { id: string; name: string; endpoint: string }[] = [
+  { id: "deepseek", name: "DeepSeek", endpoint: "https://api.deepseek.com/v1" },
+  { id: "kimi", name: "Kimi", endpoint: "https://api.moonshot.cn/v1" },
+  { id: "glm", name: "GLM", endpoint: "https://open.bigmodel.cn/api/paas/v4" },
+  { id: "openai", name: "GPT", endpoint: "https://api.openai.com/v1" },
+  { id: "wenxin", name: "文心", endpoint: "https://qianfan.baidubce.com/v2" },
+  { id: "qwen", name: "Qwen", endpoint: "https://dashscope.aliyuncs.com/compatible-mode/v1" },
+  { id: "doubao", name: "豆包", endpoint: "https://ark.cn-beijing.volces.com/api/v3" },
+  { id: "minimax", name: "MiniMax", endpoint: "https://api.minimaxi.com/v1" },
+  { id: "grok", name: "Grok", endpoint: "https://api.x.ai/v1" },
+  { id: "gemini", name: "Gemini", endpoint: "https://generativelanguage.googleapis.com/v1beta/openai" },
+  { id: "claude", name: "Claude", endpoint: "https://api.anthropic.com/v1" },
+  { id: "mimo", name: "MiMo", endpoint: "https://api.xiaomimimo.com/v1" },
+  { id: "longcat", name: "LongCat", endpoint: "https://api.longcat.chat/openai/v1" },
+  { id: "mistral", name: "Mistral", endpoint: "https://api.mistral.ai/v1" },
+  { id: "muse", name: "Muse", endpoint: "https://api.meta.ai/v1" },
+  { id: "openrouter", name: "OpenRouter", endpoint: "https://openrouter.ai/api/v1" },
+  { id: "siliconflow", name: "硅基流动", endpoint: "https://api.siliconflow.cn/v1" },
+];
+const providerById = (id: string) => PROVIDERS.find((x) => x.id === id);
+/** 池 Key 只发往该服务商官方地址（同源）：endpoint 换了源就不能借池 Key，
+ * 防把池 Key 发到任意第三方服务器（与已存 Key 同源保护同一原则）。 */
+function poolKeyAllowedFor(providerId: string, endpoint: string): boolean {
+  const provider = providerById(providerId);
+  if (!provider || !endpoint.trim()) return false;
+  try {
+    const raw = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(endpoint.trim()) ? endpoint.trim() : `https://${endpoint.trim()}`;
+    return new URL(raw).origin === new URL(provider.endpoint).origin;
+  } catch { return false; }
+}
+
+const b64encode = (bytes: Uint8Array): string => {
+  let bin = "";
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin);
+};
+const b64decode = (text: string): Uint8Array => {
+  const bin = atob(text);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+};
+let vaultKeyPromise: Promise<CryptoKey> | null = null;
+/** 池加密主密钥：环境变量优先（独立部署运维保管），否则 key_vault 随机生成一份。
+ * 进程内缓存；主密钥本身永不下发、永不写日志。 */
+function vaultKey(ctx: Ctx): Promise<CryptoKey> {
+  if (!vaultKeyPromise) {
+    vaultKeyPromise = (async () => {
+      // 独立部署由服务端经 ctx 注入 TOMO_KEY_ENCRYPTION_SECRET；Muse 空间无此字段，走 key_vault
+      const injected = (ctx as { keyEncryptionSecret?: unknown }).keyEncryptionSecret;
+      const envSecret = typeof injected === "string" ? injected.trim() : "";
+      let raw: Uint8Array;
+      if (envSecret) {
+        raw = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(envSecret)));
+      } else {
+        const db = ctx.db<typeof schema>();
+        const [row] = await db.select().from(schema.keyVault).where(eq(schema.keyVault.id, 1));
+        if (row?.masterKey) {
+          raw = b64decode(row.masterKey);
+        } else {
+          raw = new Uint8Array(32);
+          crypto.getRandomValues(raw);
+          await db.insert(schema.keyVault)
+            .values({ id: 1, masterKey: b64encode(raw) }).onConflictDoNothing();
+          // 并发首写可能写了另一份：读回以库里为准，保证之后解密一致
+          const [stored] = await db.select().from(schema.keyVault).where(eq(schema.keyVault.id, 1));
+          if (stored?.masterKey) raw = b64decode(stored.masterKey);
+        }
+      }
+      return crypto.subtle.importKey("raw", raw as unknown as ArrayBuffer, "AES-GCM", false, ["encrypt", "decrypt"]);
+    })().catch((e) => { vaultKeyPromise = null; throw e; });
+  }
+  return vaultKeyPromise;
+}
+async function encryptPoolKey(ctx: Ctx, plain: string): Promise<string> {
+  const iv = new Uint8Array(12);
+  crypto.getRandomValues(iv);
+  const cipher = await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv: iv as unknown as ArrayBuffer }, await vaultKey(ctx), new TextEncoder().encode(plain));
+  return `v1.${b64encode(iv)}.${b64encode(new Uint8Array(cipher))}`;
+}
+/** 解密池 Key；密文损坏/主密钥变了返回空串（按未填处理，界面提示重填），不抛错刷屏。 */
+async function decryptPoolKey(ctx: Ctx, stored: string): Promise<string> {
+  try {
+    const parts = stored.split(".");
+    if (parts.length !== 3 || parts[0] !== "v1") return "";
+    const plain = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: b64decode(parts[1] ?? "") as unknown as ArrayBuffer },
+      await vaultKey(ctx), b64decode(parts[2] ?? "") as unknown as ArrayBuffer);
+    return new TextDecoder().decode(plain);
+  } catch { return ""; }
+}
+type PoolKeyInfo = { key: string; updatedAt: Date };
+/** 读某工作区的池 Key（已解密，仅服务端内存用）。 */
+async function loadPoolKeys(ctx: Ctx, scope: string): Promise<Map<string, PoolKeyInfo>> {
+  const db = ctx.db<typeof schema>();
+  const rows = await db.select().from(schema.providerKeys)
+    .where(eq(schema.providerKeys.ownerKey, scope));
+  const out = new Map<string, PoolKeyInfo>();
+  for (const row of rows) {
+    const key = await decryptPoolKey(ctx, row.keyCipher);
+    if (key) out.set(row.providerId, { key, updatedAt: row.updatedAt });
+  }
+  return out;
+}
+/** 把用池的 bot 的 apiKey 在内存里换成池 Key（不落库）：之后 chatConfigured/
+ * missingConfig/调用/余额判定与单独填 Key 完全一致。池里没填/解不开 = 空 Key，
+ * 如实算未配置差 API Key。没有用池的 bot 时不查池表。 */
+async function resolveMembers(ctx: Ctx, scope: string, rows: MemberRow[]): Promise<MemberRow[]> {
+  if (!rows.some((m) => m.keyProvider)) return rows;
+  const pool = await loadPoolKeys(ctx, scope);
+  return rows.map((m) => (m.keyProvider
+    ? { ...m, apiKey: poolKeyAllowedFor(m.keyProvider, m.endpoint) ? pool.get(m.keyProvider)?.key ?? "" : "" }
+    : m));
+}
+async function resolveMember(ctx: Ctx, scope: string, row: MemberRow): Promise<MemberRow> {
+  const [resolved] = await resolveMembers(ctx, scope, [row]);
+  return resolved ?? row;
+}
+/** 池 Key 变更后清掉受影响 bot 的模型/用量缓存，余额不足标记一并作废重判。 */
+async function invalidatePoolMembers(ctx: Ctx, scope: string, providerId: string): Promise<void> {
+  const db = ctx.db<typeof schema>();
+  const rows = await db.select({ id: schema.members.id }).from(schema.members)
+    .where(and(eq(schema.members.ownerKey, scope), eq(schema.members.keyProvider, providerId)));
+  for (const r of rows) {
+    for (const k of [...modelsCache.keys()]) if (k.startsWith(`${r.id}|`)) modelsCache.delete(k);
+    clearUsageCache(r.id);
+  }
+  if (rows.length > 0) {
+    await db.update(schema.members).set({ quotaState: "", quotaStateAt: null })
+      .where(and(eq(schema.members.ownerKey, scope), eq(schema.members.keyProvider, providerId)))
+      .catch(() => undefined);
+  }
+}
+
 type RoomRow = typeof schema.rooms.$inferSelect;
 function parseMemberIds(raw: string): number[] {
   try {
@@ -429,7 +577,7 @@ function isPristineLegacyDefault(m: MemberRow): boolean {
   return m.role === spec.role && m.description === spec.description
     && m.kind === spec.kind && m.agentType === spec.agentType
     && m.accessType === spec.accessType
-    && !m.endpoint && !m.model && !m.apiKey && !m.command && !m.workdir
+    && !m.endpoint && !m.model && !m.apiKey && !m.keyProvider && !m.command && !m.workdir
     && !m.accessNote && !m.personaPreset && !m.speakingStyle && !m.personaCustom
     && !m.workDuties && !m.workStyle && !m.workCustom
     && !m.avatarEmoji && !m.avatarColor && !m.avatarBlobKey
@@ -530,7 +678,9 @@ async function loadMeta(ctx: Ctx, idn: Identity): Promise<State> {
       .orderBy(asc(schema.conversations.id)),
   ]);
   const folderIds = new Set(folderRows.map((f) => f.id));
-  const members = await Promise.all(memberRows.map(async (m) => ({
+  // 用 Key 池的 bot 在内存里注入池 Key 再判定配置状态（池空 = 差 API Key）
+  const resolvedRows = await resolveMembers(ctx, idn.scope, memberRows);
+  const members = await Promise.all(resolvedRows.map(async (m) => ({
     // 角色/说明是主人写的配置备注，协作者不下发；只给名字/头像/类型/模型名够聊天
     id: m.id, name: m.name,
     role: owner ? m.role : "", description: owner ? m.description : "", kind: m.kind,
@@ -540,6 +690,7 @@ async function loadMeta(ctx: Ctx, idn: Identity): Promise<State> {
     // missing 明细（差 baseURL/Key…）同样只给主人，协作者只知未配置
     endpoint: owner ? m.endpoint : "", model: m.model,
     hasApiKey: owner ? m.apiKey.length > 0 : false,
+    keyProvider: owner ? m.keyProvider : "",
     command: owner ? m.command : "", workdir: owner ? m.workdir : "",
     machine: owner ? m.machine : "" as const, accessNote: owner ? m.accessNote : "",
     personaPreset: owner ? m.personaPreset : "", speakingStyle: owner ? m.speakingStyle : "",
@@ -693,6 +844,23 @@ async function setQuotaState(ctx: Ctx, memberId: number, insufficient: boolean):
     quotaStateAt: insufficient ? new Date() : null,
   }).where(eq(schema.members.id, memberId)).catch(() => undefined);
   clearUsageCache(memberId);
+}
+
+/** 余额不足标记：用同一把池 Key 的 bot 同步标灰/清除（同一把 Key 欠费，
+ * 兄弟 bot 不必各失败一次才灰）；单独 Key 只标自己。查不到余额≠不可用：
+ * 只有厂商明确报欠费（insufficient）才标，普通失败不动。 */
+async function setQuotaStateForBot(ctx: Ctx, member: MemberRow, insufficient: boolean): Promise<void> {
+  if (!member.keyProvider) { await setQuotaState(ctx, member.id, insufficient); return; }
+  const db = ctx.db<typeof schema>();
+  const siblings = await db.select({ id: schema.members.id }).from(schema.members)
+    .where(and(eq(schema.members.ownerKey, member.ownerKey),
+      eq(schema.members.keyProvider, member.keyProvider)));
+  await db.update(schema.members).set({
+    quotaState: insufficient ? "insufficient" : "",
+    quotaStateAt: insufficient ? new Date() : null,
+  }).where(and(eq(schema.members.ownerKey, member.ownerKey),
+    eq(schema.members.keyProvider, member.keyProvider))).catch(() => undefined);
+  for (const sib of siblings) clearUsageCache(sib.id);
 }
 
 /** 思考强度 -> 各厂商参数。返回 null = 该厂商无等价参数，忽略（UI 同步标注）。 */
@@ -879,7 +1047,8 @@ async function fetchModelsRemote(
       return typeof o.id === "string" ? o.id : typeof o.name === "string" ? o.name.replace(/^models\//, "") : "";
     }).filter(Boolean);
   } catch { /* 下面统一报格式问题 */ }
-  const models = [...new Set(ids)].slice(0, 200);
+  // 聚合服务（OpenRouter/硅基流动）模型数百个，上限放宽到 600 不截断常用模型
+  const models = [...new Set(ids)].slice(0, 600);
   if (models.length === 0) return { ok: false, error: "对方返回了空的模型列表，检查 baseURL 和 Key 是否对应同一家厂商" };
   modelsCache.set(cacheKey, { at: Date.now(), models });
   return { ok: true, models };
@@ -1127,7 +1296,8 @@ async function botRespond(
   const userName = await loadUserName(ctx, idn);
   const speakerName = opts.speakerName ?? userName;
   let content: string;
-  const cfg = { ...member, model: opts.modelOverride?.trim() || member.model };
+  const resolved = await resolveMember(ctx, idn.scope, member);
+  const cfg = { ...resolved, model: opts.modelOverride?.trim() || member.model };
   if (chatConfigured(cfg) && cfg.accessType === "local") {
     const base = parseBase(cfg.endpoint);
     if (!("error" in base) && base.loopback) {
@@ -1169,8 +1339,8 @@ async function botRespond(
       : `⚠️ 调用 ${member.name} 失败：${result.error}。${idn.canConfig ? "点我的头像检查配置，或先「测试连接」；" : ""}可以点下方「重新发送」再试一次。`;
     // 余额状态落库：明确报余额不足就记下（左栏/底栏标灰），调用成功就清除；
     // 普通失败（限流/超时/Key 错）不动，避免误标
-    if (result.ok && member.quotaState === "insufficient") await setQuotaState(ctx, member.id, false);
-    else if (!result.ok && result.insufficient) await setQuotaState(ctx, member.id, true);
+    if (result.ok && member.quotaState === "insufficient") await setQuotaStateForBot(ctx, member, false);
+    else if (!result.ok && result.insufficient) await setQuotaStateForBot(ctx, member, true);
     // 本地 token 统计：厂商没余额接口时底部用量栏靠它显示已用
     if (result.ok && result.usage) {
       const u = result.usage;
@@ -1190,7 +1360,7 @@ async function botRespond(
       clearUsageCache(member.id);
     }
   } else {
-    content = placeholderReply(member, speakerName, idn.canConfig);
+    content = placeholderReply(cfg, speakerName, idn.canConfig);
   }
   await db.insert(schema.messages).values({
     ownerKey: idn.scope,
@@ -1226,8 +1396,9 @@ async function validBotIds(
   const unique = [...new Set(ids)];
   if (unique.length === 0) return { validIds: [], names: [] };
   const db = ctx.db<typeof schema>();
-  const rows = await db.select().from(schema.members)
+  const rawRows = await db.select().from(schema.members)
     .where(and(eq(schema.members.ownerKey, idn.scope), inArray(schema.members.id, unique)));
+  const rows = await resolveMembers(ctx, idn.scope, rawRows);
   const bots = rows.filter((m) => m.kind !== "owner" || m.agentType === "chat");
   const grandfather = new Set(grandfatherIds);
   const unconfigured = bots.filter((m) => !botConfigured(m) && !grandfather.has(m.id));
@@ -1545,11 +1716,14 @@ export const Actions = {
       if (!idn.canConfig) return { allowed: false, items: [] };
       await prepareWorkspace(ctx, idn);
       const db = ctx.db<typeof schema>();
-      const [memberRows, usageRows] = await Promise.all([
+      const [rawMemberRows, usageRows] = await Promise.all([
         db.select().from(schema.members).where(eq(schema.members.ownerKey, idn.scope))
           .orderBy(asc(schema.members.sortOrder), asc(schema.members.id)),
         db.select().from(schema.memberUsage),
       ]);
+      // 用池 Key 的 bot 余额按池 Key 查（聚合服务查聚合账户余额）；
+      // 查不到余额的厂商仍标无法查询不标灰，只有明确欠费才标余额不足
+      const memberRows = await resolveMembers(ctx, idn.scope, rawMemberRows);
       const localById = new Map(usageRows.map((u) => [u.memberId, u]));
       const bots = memberRows.filter((m) => m.kind !== "owner" || m.agentType === "chat");
       const items = await Promise.all(bots.map(async (m): Promise<UsageInfo> => {
@@ -1578,7 +1752,7 @@ export const Actions = {
             percent: null, updatedAt: now, rechargeUrl: null, rechargeLabel: "",
           };
         }
-        const cacheKey = `${m.id}|${m.endpoint}|${m.apiKey.length}`;
+        const cacheKey = `${m.id}|${m.endpoint}|${m.keyProvider}|${m.apiKey.length}`;
         const cached = usageCache.get(cacheKey);
         let info: UsageInfo;
         if (!args.force && cached && Date.now() - cached.at < USAGE_CACHE_MS) {
@@ -1937,9 +2111,10 @@ export const Actions = {
       if (idn.kind === "guest") throw new Error(LOGIN_REQUIRED_ERROR);
       await prepareWorkspace(ctx, idn);
       const db = ctx.db<typeof schema>();
-      const memberRows = await db.select().from(schema.members)
+      const rawMemberRows = await db.select().from(schema.members)
         .where(eq(schema.members.ownerKey, idn.scope))
         .orderBy(asc(schema.members.sortOrder), asc(schema.members.id));
+      const memberRows = await resolveMembers(ctx, idn.scope, rawMemberRows);
       const owner = memberRows.find((m) => m.kind === "owner");
       let conv: typeof schema.conversations.$inferSelect | undefined;
       if (args.conversationId) {
@@ -2186,12 +2361,13 @@ export const Actions = {
     },
   }),
   testConnection: defineAction({
-    description: "测试聊天 AI 连接：用填好的 baseURL + 模型 + Key（留空则用已保存的）发一条极短消息验证通不通，返回人话结果，不保存配置。",
+    description: "测试聊天 AI 连接：用填好的 baseURL + 模型 + Key（留空则用已保存的；keyProvider 非空则用 Key 池里该服务商的 Key，只发往官方地址）发一条极短消息验证通不通，返回人话结果，不保存配置。",
     request: z.object({ ...sessionField,
       memberId: z.number().int().nullable().default(null),
       endpoint: z.string().trim().max(500, "baseURL 太长").default(""),
       model: z.string().trim().max(200, "模型名太长").default(""),
       apiKey: z.string().trim().max(500, "API Key 太长，检查是不是粘多了").default(""),
+      keyProvider: z.string().trim().max(32).default(""),
       accessType: z.enum(["vendor", "local", "manual"]).default("vendor"),
     }),
     response: z.object({ ok: z.boolean(), message: z.string(), latencyMs: z.number().nullable() }),
@@ -2211,7 +2387,16 @@ export const Actions = {
             && new URL(args.endpoint).origin === new URL(savedRow.endpoint).origin;
         } catch { sameOrigin = false; }
       }
-      if (!apiKey && args.memberId) {
+      if (!apiKey && args.keyProvider) {
+        // 用 Key 池：只发往该服务商官方地址，池里没填就如实提示
+        const provider = providerById(args.keyProvider);
+        if (!provider) return { ok: false, message: "服务商不对，重新选预设再测试", latencyMs: null };
+        if (!poolKeyAllowedFor(args.keyProvider, args.endpoint)) {
+          return { ok: false, message: `Key 池里 ${provider.name} 的 Key 只发往官方地址；baseURL 改回官方，或改用单独填写 Key`, latencyMs: null };
+        }
+        apiKey = (await loadPoolKeys(ctx, idn.scope)).get(args.keyProvider)?.key ?? "";
+        if (!apiKey) return { ok: false, message: `Key 池里还没填 ${provider.name} 的 Key，先在设置里填一次`, latencyMs: null };
+      } else if (!apiKey && args.memberId && !savedRow?.keyProvider) {
         const row = savedRow;
         // 已存 Key 只发往它保存时对应的 endpoint（同源）；换了地址必须重新填 Key，
         // 避免把已存 Key 发到任意第三方服务器。
@@ -2232,8 +2417,8 @@ export const Actions = {
       const latencyMs = Date.now() - started;
       // 测的是已保存配置：余额不足记下、测通清除，左栏/底栏标灰与实际一致
       if (savedRow && sameOrigin) {
-        if (result.ok && savedRow.quotaState === "insufficient") await setQuotaState(ctx, savedRow.id, false);
-        else if (!result.ok && result.insufficient) await setQuotaState(ctx, savedRow.id, true);
+        if (result.ok && savedRow.quotaState === "insufficient") await setQuotaStateForBot(ctx, savedRow, false);
+        else if (!result.ok && result.insufficient) await setQuotaStateForBot(ctx, savedRow, true);
       }
       return result.ok
         ? { ok: true, message: `通了，模型「${args.model}」回复：${result.text.slice(0, 60)}`, latencyMs }
@@ -2241,11 +2426,12 @@ export const Actions = {
     },
   }),
   listModels: defineAction({
-    description: "向厂商官网实时拉取模型列表：服务端 GET {baseURL}/models。传 memberId 用已保存配置（聊天输入栏下拉）；编辑 bot 时传表单里的 endpoint + apiKey（未保存也能拉，Key 留空则用已保存的、且只发往同源地址）。30 分钟缓存，拉不到返回人话原因。",
+    description: "向厂商官网实时拉取模型列表：服务端 GET {baseURL}/models，模型名绝不手写。传 memberId 用已保存配置（聊天输入栏下拉，用池 Key 的 bot 服务端自动取池 Key）；编辑 bot 时传表单里的 endpoint + apiKey，或 keyProvider 用 Key 池该服务商的 Key（只发往官方地址）。30 分钟缓存，拉不到返回人话原因。",
     request: z.object({ ...sessionField,
       memberId: z.number().int().nullable().default(null),
       endpoint: z.string().trim().max(500, "baseURL 太长").default(""),
       apiKey: z.string().trim().max(500, "API Key 太长，检查是不是粘多了").default(""),
+      keyProvider: z.string().trim().max(32).default(""),
       accessType: z.enum(["vendor", "local", "manual"]).default("vendor"),
     }),
     response: z.object({ ok: z.boolean(), models: z.array(z.string()), message: z.string() }),
@@ -2253,8 +2439,8 @@ export const Actions = {
       const idn = await resolveIdentity(ctx, args.sessionToken);
       await prepareWorkspace(ctx, idn);
       const db = ctx.db<typeof schema>();
-      // 协作者只能按已保存配置拉聊天下拉的模型列表，不能带任意 endpoint/Key 让服务端代发请求
-      if (!idn.canConfig && (args.endpoint || args.apiKey || !args.memberId)) {
+      // 协作者只能按已保存配置拉聊天下拉的模型列表，不能带任意 endpoint/Key/池服务商让服务端代发请求
+      if (!idn.canConfig && (args.endpoint || args.apiKey || args.keyProvider || !args.memberId)) {
         return { ok: false, models: [], message: "只有主人能用自定义 baseURL 拉模型列表" };
       }
       const member = args.memberId
@@ -2272,7 +2458,21 @@ export const Actions = {
       const accessType = args.endpoint ? args.accessType : member?.accessType ?? args.accessType;
       if (!endpoint.trim()) return { ok: false, models: [], message: "先填 baseURL，再拉取模型" };
       let apiKey = args.apiKey;
-      if (!apiKey && member?.apiKey) {
+      if (!apiKey && args.keyProvider) {
+        const provider = providerById(args.keyProvider);
+        if (!provider) return { ok: false, models: [], message: "服务商不对，重新选预设再拉取" };
+        if (!poolKeyAllowedFor(args.keyProvider, endpoint)) {
+          return { ok: false, models: [], message: `Key 池里 ${provider.name} 的 Key 只发往官方地址；baseURL 改回官方，或改用单独填写 Key` };
+        }
+        apiKey = (await loadPoolKeys(ctx, idn.scope)).get(args.keyProvider)?.key ?? "";
+        if (!apiKey) return { ok: false, models: [], message: `Key 池里还没填 ${provider.name} 的 Key，先在设置里填一次` };
+      }
+      // 已保存配置（输入栏下拉/编辑已配置 bot）：用池的 bot 服务端注入池 Key；
+      // 编辑表单明确改成单独填写（带 endpoint、无 keyProvider）时不借旧池 Key
+      const resolvedMember = member ? await resolveMember(ctx, idn.scope, member) : undefined;
+      if (!apiKey && resolvedMember?.apiKey
+        && !(args.endpoint && member?.keyProvider && !args.keyProvider)) {
+        const member = resolvedMember;
         // 已存 Key 只发往它保存时对应的 endpoint（同源），与 testConnection 同一保护
         let sameOrigin = false;
         try {
@@ -2298,8 +2498,88 @@ export const Actions = {
         : { ok: false, models: [], message: result.error };
     },
   }),
+  getKeyPool: defineAction({
+    description: "读取 Key 池状态：每个服务商是否已填 Key、几个 bot 在用、更新时间。只回状态，Key 明文永不下发。按账号隔离，协作者无权查看（allowed:false）。",
+    request: z.object({ ...sessionField }),
+    response: z.object({
+      allowed: z.boolean(),
+      items: z.array(z.object({
+        providerId: z.string(), hasKey: z.boolean(), usable: z.boolean(),
+        botCount: z.number(), updatedAt: z.string().nullable(),
+      })),
+    }),
+    async handler(ctx, args): Promise<{ allowed: boolean; items: { providerId: string; hasKey: boolean; usable: boolean; botCount: number; updatedAt: string | null }[] }> {
+      const idn = await resolveIdentity(ctx, args.sessionToken);
+      if (!idn.canConfig) return { allowed: false, items: [] };
+      await prepareWorkspace(ctx, idn);
+      const db = ctx.db<typeof schema>();
+      const [poolRows, memberRows] = await Promise.all([
+        db.select().from(schema.providerKeys).where(eq(schema.providerKeys.ownerKey, idn.scope)),
+        db.select({ keyProvider: schema.members.keyProvider }).from(schema.members)
+          .where(eq(schema.members.ownerKey, idn.scope)),
+      ]);
+      const items = await Promise.all(PROVIDERS.map(async (provider) => {
+        const row = poolRows.find((r) => r.providerId === provider.id);
+        return {
+          providerId: provider.id,
+          hasKey: !!row,
+          // 密文解不开（主密钥变了）如实标不可用，界面提示重填，不假装已填好
+          usable: row ? (await decryptPoolKey(ctx, row.keyCipher)).length > 0 : false,
+          botCount: memberRows.filter((m) => m.keyProvider === provider.id).length,
+          updatedAt: row ? row.updatedAt.toISOString() : null,
+        };
+      }));
+      return { allowed: true, items };
+    },
+  }),
+  saveProviderKey: defineAction({
+    description: "把某服务商的 API Key 存入 Key 池（AES-GCM 加密存服务端、永不回显）：之后建该服务商 bot（或聚合服务 OpenRouter/硅基流动的多模型 bot）自动带出，不用每个 bot 单独填。按账号隔离，协作者无权添加。",
+    request: z.object({ ...sessionField,
+      providerId: z.string().trim().min(1).max(32),
+      apiKey: z.string().trim().min(1, "先填 API Key").max(500, "API Key 太长，检查是不是粘多了"),
+    }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const idn = await resolveIdentity(ctx, args.sessionToken);
+      if (!idn.canConfig) return ownerOnly();
+      await prepareWorkspace(ctx, idn);
+      const provider = providerById(args.providerId);
+      if (!provider) return { ok: false, error: "服务商不对" };
+      const db = ctx.db<typeof schema>();
+      const now = new Date();
+      const keyCipher = await encryptPoolKey(ctx, args.apiKey);
+      await db.insert(schema.providerKeys).values({
+        ownerKey: idn.scope, providerId: provider.id, endpoint: provider.endpoint,
+        keyCipher, createdAt: now, updatedAt: now,
+      }).onConflictDoUpdate({
+        target: [schema.providerKeys.ownerKey, schema.providerKeys.providerId],
+        set: { endpoint: provider.endpoint, keyCipher, updatedAt: now },
+      });
+      await invalidatePoolMembers(ctx, idn.scope, provider.id);
+      ctx.invalidateQueries();
+      return okTrue();
+    },
+  }),
+  deleteProviderKey: defineAction({
+    description: "删除 Key 池里某服务商的 Key：用它的 bot 随即变为未配置（差 API Key），重新填入池后自动恢复。按账号隔离，协作者无权删除。",
+    request: z.object({ ...sessionField, providerId: z.string().trim().min(1).max(32) }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const idn = await resolveIdentity(ctx, args.sessionToken);
+      if (!idn.canConfig) return ownerOnly();
+      await prepareWorkspace(ctx, idn);
+      if (!providerById(args.providerId)) return { ok: false, error: "服务商不对" };
+      const db = ctx.db<typeof schema>();
+      await db.delete(schema.providerKeys).where(and(
+        eq(schema.providerKeys.ownerKey, idn.scope),
+        eq(schema.providerKeys.providerId, args.providerId)));
+      await invalidatePoolMembers(ctx, idn.scope, args.providerId);
+      ctx.invalidateQueries();
+      return okTrue();
+    },
+  }),
   saveMember: defineAction({
-    description: "新增或修改成员及接入配置：聊天 AI（厂商 API/本地 Ollama）或工作 agent（CLI 命令/工作目录/机器）。API Key 只存服务端、不回显。",
+    description: "新增或修改成员及接入配置：聊天 AI（厂商 API/本地 Ollama）或工作 agent（CLI 命令/工作目录/机器）。API Key 只存服务端、不回显；keyProvider 非空时改用 Key 池里该服务商的 Key（bot 不复制一份，池里换 Key 全员生效），本地 Ollama 无 Key 不受影响。",
     request: z.object({ ...sessionField,
       id: z.number().int().nullable().default(null),
       name: z.string().trim().min(1, "成员名称不能为空").max(50, "名称太长（最多 50 字）"),
@@ -2312,6 +2592,8 @@ export const Actions = {
       model: z.string().trim().max(200, "模型名太长").default(""),
       apiKey: z.string().trim().max(500, "API Key 太长，检查是不是粘多了").default(""),
       clearApiKey: z.boolean().default(false),
+      // Key 来源服务商 id：'' = 单独填写 apiKey；非空 = 用 Key 池（见 getKeyPool）
+      keyProvider: z.string().trim().max(32).default(""),
       command: z.string().trim().max(500, "启动命令太长").default(""),
       workdir: z.string().trim().max(500, "工作目录太长").default(""),
       machine: z.enum(["local", "server", ""]).default(""),
@@ -2345,8 +2627,21 @@ export const Actions = {
         try { originChanged = new URL(existingRow.endpoint).origin !== new URL(args.endpoint).origin; }
         catch { originChanged = existingRow.endpoint !== args.endpoint; }
       }
+      // Key 来源：只有厂商聊天 AI 能用池；本地 Ollama/工作 agent/手动一律不用池
+      const keyProvider = args.agentType === "chat" && args.accessType === "vendor"
+        ? args.keyProvider.trim() : "";
+      if (keyProvider && !providerById(keyProvider)) {
+        throw new Error("服务商不对，重新选预设再保存");
+      }
+      if (keyProvider && args.endpoint && !poolKeyAllowedFor(keyProvider, args.endpoint)) {
+        throw new Error(`Key 池里 ${providerById(keyProvider)?.name ?? ""} 的 Key 只用于官方地址；baseURL 改回官方，或改用单独填写 Key`);
+      }
+      const poolHasKey = keyProvider
+        ? (await loadPoolKeys(ctx, idn.scope)).has(keyProvider) : false;
       const dropKey = args.clearApiKey || (originChanged && !args.apiKey);
-      const effectiveKey = dropKey ? "" : args.apiKey || existingRow?.apiKey || "";
+      const effectiveKey = keyProvider
+        ? (poolHasKey ? "pool" : "")
+        : dropKey ? "" : args.apiKey || (existingRow?.keyProvider ? "" : existingRow?.apiKey || "");
       const configured = chatConfigured({
         agentType: args.agentType, accessType: args.accessType,
         endpoint: args.endpoint, model: args.model, apiKey: effectiveKey,
@@ -2359,7 +2654,7 @@ export const Actions = {
         agentType: args.agentType, accessType: args.accessType,
         connectionStatus: derivedStatus,
         presence: configured ? "online" as const : "standby" as const,
-        endpoint: args.endpoint, model: args.model,
+        endpoint: args.endpoint, model: args.model, keyProvider,
         command: args.command, workdir: args.workdir, machine: args.machine,
         accessNote: args.accessNote, usagePercent: args.usagePercent,
         personaPreset: args.personaPreset, speakingStyle: args.speakingStyle,
@@ -2368,9 +2663,12 @@ export const Actions = {
         avatarEmoji: args.avatarEmoji, avatarColor: args.avatarColor,
       };
       if (args.id) {
-        const keyPatch = dropKey ? { apiKey: "" } : args.apiKey ? { apiKey: args.apiKey } : {};
-        // 换了 Key/地址：旧的余额不足标记作废，新配置重新判定
-        const quotaPatch = (dropKey || args.apiKey || originChanged)
+        // 用池时清掉单独存的 Key（只认池里那一份）；切回单独填写则按表单 Key 走
+        const keyPatch = keyProvider ? { apiKey: "" }
+          : dropKey ? { apiKey: "" } : args.apiKey ? { apiKey: args.apiKey } : {};
+        // 换了 Key/地址/Key 来源：旧的余额不足标记作废，新配置重新判定
+        const quotaPatch = (dropKey || args.apiKey || originChanged
+          || keyProvider !== (existingRow?.keyProvider ?? ""))
           ? { quotaState: "", quotaStateAt: null } : {};
         const avatarPatch = args.clearAvatarImage ? { avatarBlobKey: "" }
           : args.avatarImageBase64 ? { avatarBlobKey: await storeAvatar(ctx, args.id, args.avatarImageBase64, args.avatarImageMime) } : {};
@@ -2388,7 +2686,7 @@ export const Actions = {
         .orderBy(desc(schema.members.sortOrder)).limit(1);
       const sortOrder = (top?.sortOrder ?? 0) + 1;
       const [row] = await db.insert(schema.members)
-        .values({ ...values, ownerKey: idn.scope, apiKey: args.apiKey, kind: "member", sortOrder }).returning();
+        .values({ ...values, ownerKey: idn.scope, apiKey: keyProvider ? "" : args.apiKey, kind: "member", sortOrder }).returning();
       if (!row) throw new Error("成员创建失败，请重试");
       if (args.avatarImageBase64) {
         const key = await storeAvatar(ctx, row.id, args.avatarImageBase64, args.avatarImageMime);
@@ -3130,6 +3428,7 @@ export const Actions = {
           .where(inArray(schema.memberUsage.memberId, memberIds));
       }
       await db.delete(schema.members).where(eq(schema.members.ownerKey, scope));
+      await db.delete(schema.providerKeys).where(eq(schema.providerKeys.ownerKey, scope));
       await db.delete(schema.authSessions).where(eq(schema.authSessions.userId, user.id));
       await db.delete(schema.authUsers).where(eq(schema.authUsers.id, user.id));
       await deleteBlobs(ctx, blobKeys);

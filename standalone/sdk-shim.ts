@@ -31,6 +31,8 @@ export type Ctx = {
     list: () => Promise<BlobHead[]>;
   };
   invalidateQueries: () => void;
+  // Key 池加密主密钥（TOMO_KEY_ENCRYPTION_SECRET），独立部署注入；未设则服务端随机生成存 key_vault
+  keyEncryptionSecret?: string;
 };
 
 export type ActionDef = {

@@ -80,7 +80,7 @@ CREATE TABLE IF NOT EXISTS members (
   kind text NOT NULL DEFAULT 'member', agent_type text NOT NULL DEFAULT 'chat',
   access_type text NOT NULL DEFAULT 'manual', connection_status text NOT NULL DEFAULT 'pending',
   presence text NOT NULL DEFAULT 'standby', endpoint text NOT NULL DEFAULT '',
-  model text NOT NULL DEFAULT '', api_key text NOT NULL DEFAULT '',
+  model text NOT NULL DEFAULT '', api_key text NOT NULL DEFAULT '', key_provider text NOT NULL DEFAULT '',
   command text NOT NULL DEFAULT '', workdir text NOT NULL DEFAULT '',
   machine text NOT NULL DEFAULT '', access_note text NOT NULL DEFAULT '',
   persona_preset text NOT NULL DEFAULT '', speaking_style text NOT NULL DEFAULT '',
@@ -155,6 +155,17 @@ CREATE TABLE IF NOT EXISTS auth_attempts (
   id serial PRIMARY KEY, key text NOT NULL, count integer NOT NULL DEFAULT 0,
   window_start timestamptz NOT NULL DEFAULT now());
 CREATE UNIQUE INDEX IF NOT EXISTS auth_attempts_key_uidx ON auth_attempts (key);
+ALTER TABLE members ADD COLUMN IF NOT EXISTS key_provider text NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS provider_keys (
+  id serial PRIMARY KEY, owner_key text NOT NULL DEFAULT 'owner',
+  provider_id text NOT NULL, endpoint text NOT NULL DEFAULT '',
+  key_cipher text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now());
+CREATE UNIQUE INDEX IF NOT EXISTS provider_keys_owner_provider_uidx ON provider_keys (owner_key, provider_id);
+CREATE TABLE IF NOT EXISTS key_vault (
+  id integer PRIMARY KEY, master_key text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now());
 `;
 
 async function initDatabase(): Promise<void> {
@@ -256,6 +267,7 @@ function makeCtx(): Ctx {
     db: () => db,
     blobs,
     invalidateQueries: () => { /* 独立部署靠客户端轮询刷新 */ },
+    keyEncryptionSecret: process.env.TOMO_KEY_ENCRYPTION_SECRET || undefined,
   };
 }
 

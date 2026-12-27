@@ -1,4 +1,4 @@
-import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 export const settings = sqliteTable("settings", {
   id: integer("id").primaryKey(),
@@ -28,6 +28,9 @@ export const members = sqliteTable("members", {
   model: text("model").notNull().default(""),
   // API Key 只存服务端配置，getState 永不回显明文，只返回 hasApiKey
   apiKey: text("api_key").notNull().default(""),
+  // Key 来源：'' = 用上面单独填的 api_key；非空 = 服务商 id（如 deepseek/openrouter），
+  // 调用时从 provider_keys 池里取该服务商的 Key（加密存），bot 本身不复制一份
+  keyProvider: text("key_provider").notNull().default(""),
   // 工作 agent 配置
   command: text("command").notNull().default(""),
   workdir: text("workdir").notNull().default(""),
@@ -54,6 +57,29 @@ export const members = sqliteTable("members", {
   avatarColor: text("avatar_color").notNull().default(""),
   avatarBlobKey: text("avatar_blob_key").notNull().default(""),
   sortOrder: integer("sort_order").notNull().default(0),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+});
+
+/* Key 池：按服务商统一存一份 API Key（AES-GCM 加密，key_cipher 非明文），
+ * 建 bot 时选服务商即自动带出；按 owner_key 隔离（主人 'owner'、注册用户
+ * 'user:<id>'），协作者无权读/写。明文永不下发前端、不进导出。 */
+export const providerKeys = sqliteTable("provider_keys", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  ownerKey: text("owner_key").notNull().default("owner"),
+  providerId: text("provider_id").notNull(),
+  endpoint: text("endpoint").notNull().default(""),
+  keyCipher: text("key_cipher").notNull(),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+}, (t) => [
+  uniqueIndex("provider_keys_owner_provider_uidx").on(t.ownerKey, t.providerId),
+]);
+
+/* Key 池加密主密钥（随机生成，只存服务端、永不下发）。独立部署可用
+ * TOMO_KEY_ENCRYPTION_SECRET 环境变量覆盖，此时本表不用。 */
+export const keyVault = sqliteTable("key_vault", {
+  id: integer("id").primaryKey(),
+  masterKey: text("master_key").notNull(),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
 });
 
