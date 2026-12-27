@@ -9,6 +9,7 @@ import type { Actions } from "../../server/src/actions";
 import { api, setSessionToken, type ApiResponse } from "./api";
 import { useSpaceViewer } from "@hatch/space-sdk/client";
 import { Markdown } from "./markdown";
+import { ImageLightbox, previewImage } from "./image-lightbox";
 import { AsciiOcean } from "./ascii-ocean";
 import deepseekIcon from "./assets/icons/deepseek-color.svg";
 import openaiIcon from "./assets/icons/openai.svg";
@@ -939,7 +940,7 @@ function renderRich(content: string, memberNames: string[]) {
 
 type BubbleAttachment = { name: string; size: number; kind: "image" | "text"; src?: string; fullSrc?: string };
 /* 用户气泡（真实消息与乐观上屏共用同一副样子，撤换时不跳）。
- * 图片先显示缩略图（懒加载），点开新窗口看原图。 */
+ * 图片先显示缩略图（懒加载），点开走应用内大图预览（右上角 X / 点背景 / Esc 关闭）。 */
 function UserBubble({ content, atts, footer, memberNames, fontSize, bubblePad }: {
   content: string; atts: BubbleAttachment[]; footer?: ReactNode;
   memberNames: string[]; fontSize: number; bubblePad: string;
@@ -947,11 +948,11 @@ function UserBubble({ content, atts, footer, memberNames, fontSize, bubblePad }:
   return (
     <div className="flex flex-col items-end gap-1.5 px-4 sm:px-8">
       {atts.map((a, i) => a.kind === "image" && a.src ? (
-        <a key={i} href={a.fullSrc ?? a.src} target="_blank" rel="noreferrer noopener"
-          aria-label={`查看原图 ${a.name}`} className="block max-w-[min(320px,85%)]">
+        <button key={i} type="button" onClick={() => previewImage(a.fullSrc ?? a.src ?? "", a.name)}
+          aria-label={`查看大图 ${a.name}`} className="pressable block max-w-[min(320px,85%)] cursor-zoom-in">
           <img src={a.src} alt={a.name} loading="lazy" decoding="async"
             className="max-h-60 w-auto max-w-full min-w-[140px] rounded-2xl border border-[var(--border)] object-cover" />
-        </a>
+        </button>
       ) : (
         <span key={i} className="flex max-w-[85%] items-center gap-2 rounded-xl bg-[var(--surface-alt)] px-3 py-2 text-[12px] text-[var(--dim)]">
           <FileText size={14} className="shrink-0 text-[var(--dim)]" />
@@ -2119,6 +2120,11 @@ export function App() {
   const [menuDismissed, setMenuDismissed] = useState(false);
   const [plusOpen, setPlusOpen] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+  /* 聊天区输入框浮层高度：滚动区延伸到输入框下方（消息只被输入框
+   * 圆角框本身挡住，周围透明可见），底部留白按输入框实际高度算，
+   * 滚到底时最后一条完整露在输入框上方。 */
+  const composerWrapRef = useRef<HTMLDivElement>(null);
+  const [composerH, setComposerH] = useState(96);
   const tabListRef = useRef<HTMLDivElement>(null);
   const edgeTouch = useRef<{ x: number; y: number; mode: "openL" | "closeL" | "openR" | "closeR" } | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -2421,6 +2427,22 @@ export function App() {
     void messagesQuery.fetchNextPage();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [messagesQuery.fetchNextPage]);
+  /* 输入框高度变化（多行输入/附件/状态行）时同步滚动区底部留白；
+   * 贴底阅读时保持贴底，不被输入框顶走最后一条。 */
+  useEffect(() => {
+    const el = composerWrapRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      const h = el.offsetHeight;
+      setComposerH((prev) => (Math.abs(prev - h) > 0.5 ? h : prev));
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [tabState]);
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (el && nearBottomRef.current) el.scrollTop = el.scrollHeight;
+  }, [composerH]);
   const onMessagesScroll = () => {
     const el = scrollRef.current;
     if (!el) return;
@@ -2700,8 +2722,8 @@ export function App() {
         if (file.size > 200 * 1024) { errors.push(`文件「${file.name}」超过 200KB，只支持较小的文本文件`); continue; }
         const raw = await file.text().catch(() => "");
         if (!raw) { errors.push(`文件「${file.name}」是空的或读不出来`); continue; }
-        if (raw.length > 20000) errors.push(`「${file.name}」较长，只附带前 20000 字给 bot`);
-        added.push({ id, name: file.name, mime: file.type || "text/plain", size: file.size, kind: "text", text: raw.slice(0, 20000) });
+        if (raw.length > 12000) errors.push(`「${file.name}」较长，只附带前 12000 字给 bot`);
+        added.push({ id, name: file.name, mime: file.type || "text/plain", size: file.size, kind: "text", text: raw.slice(0, 12000) });
       } else {
         errors.push(`「${file.name}」暂不支持，只支持图片和文本类文件（txt/md/json/csv/代码等）`);
       }
@@ -4337,7 +4359,12 @@ export function App() {
                     {attachments.map((a) => (
                       <span key={a.id} className="anim-chip relative">
                         {a.kind === "image" && a.preview ? (
-                          <img src={a.preview} alt={a.name} className="h-14 w-14 rounded-xl border border-[var(--border)] object-cover" />
+                          <button type="button" aria-label={`查看大图 ${a.name}`}
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => previewImage(a.preview ?? "", a.name)}
+                            className="pressable block cursor-zoom-in">
+                            <img src={a.preview} alt={a.name} className="h-14 w-14 rounded-xl border border-[var(--border)] object-cover" />
+                          </button>
                         ) : (
                           <span className="flex h-14 items-center gap-2 rounded-xl bg-[var(--surface-alt)] pr-7 pl-3">
                             <FileText size={16} className="shrink-0 text-[var(--dim)]" />
@@ -4633,9 +4660,13 @@ export function App() {
             </div>
           ) : (
             <>
-              <div className="relative flex min-h-0 flex-1 flex-col">
+              {/* 滚动区负边距延伸到输入框下方：消息在输入框周围透明区可见，
+                  只被输入框圆角框本身挡住，不再被一整块方形区域横切遮住；
+                  底部留白 = 输入框实际高度 + 间距，滚到底最后一条完整可见。 */}
+              <div className="relative flex min-h-0 flex-1 flex-col" style={{ marginBottom: -composerH }}>
               <div ref={scrollRef} onScroll={onMessagesScroll}
-                className={`slim-scroll flex-1 overflow-y-auto ${compact ? "space-y-2.5 py-3" : "space-y-5 py-5"}`}>
+                style={{ paddingBottom: composerH + 16 }}
+                className={`slim-scroll flex-1 overflow-y-auto ${compact ? "space-y-2.5 pt-3" : "space-y-5 pt-5"}`}>
                 {messagesMatchTab && messagesQuery.hasNextPage && (
                   <div className="flex justify-center px-4">
                     <button type="button" aria-label="加载更早的消息"
@@ -4708,20 +4739,22 @@ export function App() {
                     nearBottomRef.current = true;
                     setShowJumpBottom(false);
                   }}
-                  className="anim-toast pressable focus-ring-inset no-hover-tint absolute right-4 bottom-3 z-10 flex items-center gap-1 rounded-full border border-[var(--border-strong)] bg-[var(--panel-2)] px-3 py-1.5 text-[12px] font-medium text-[var(--text)] shadow-[var(--shadow-pop)] hover:bg-[var(--hover)]">
+                  style={{ bottom: composerH + 12 }}
+                  className="anim-toast pressable focus-ring-inset no-hover-tint absolute right-4 z-10 flex items-center gap-1 rounded-full border border-[var(--border-strong)] bg-[var(--panel-2)] px-3 py-1.5 text-[12px] font-medium text-[var(--text)] shadow-[var(--shadow-pop)] hover:bg-[var(--hover)]">
                   <ChevronDown size={13} aria-hidden="true" />回到底部
                 </button>
               )}
-              </div>
               {anchorId !== null && (
-                <div className="anim-toast flex justify-center px-4 pb-1">
+                <div className="anim-toast pointer-events-none absolute inset-x-0 z-10 flex justify-center px-4"
+                  style={{ bottom: composerH + 8 }}>
                   <button type="button" aria-label="回到最新消息" onClick={backToLatest}
-                    className="pressable focus-ring-inset no-hover-tint flex items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--panel-2)] px-3.5 py-1.5 text-[12px] font-medium text-[var(--text)] shadow-[var(--shadow-tip)] hover:bg-[var(--hover)]">
+                    className="pressable focus-ring-inset no-hover-tint pointer-events-auto flex items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--panel-2)] px-3.5 py-1.5 text-[12px] font-medium text-[var(--text)] shadow-[var(--shadow-tip)] hover:bg-[var(--hover)]">
                     <ChevronDown size={13} aria-hidden="true" />正在看历史 · 回到最新
                   </button>
                 </div>
               )}
-              {composerBlock}
+              </div>
+              <div ref={composerWrapRef} className="composer-overlay relative z-20 shrink-0">{composerBlock}</div>
             </>
           )}
         </main>
@@ -4883,6 +4916,7 @@ export function App() {
           {tip.kbd && <span className="text-[11px] text-[var(--faint)]">{tip.kbd}</span>}
         </div>
       )}
+      <ImageLightbox />
       {authPreview && (
         <div className="app-fixed fixed inset-0 z-[70]">
           <AuthPage onClose={() => setAuthPreview(false)}

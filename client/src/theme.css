@@ -197,6 +197,12 @@ input[type="range"].setting-range {
   pointer-events: none;
 }
 
+/* 聊天区输入框浮层：滚动区延伸到输入框下方，浮层周围透明且不拦
+ * 滚动/点击（消息在圆角框外可见可滚），只有输入框本体与弹层可交互。 */
+.composer-overlay { pointer-events: none; }
+.composer-overlay .composer-shell,
+.composer-overlay [data-composer-pop] { pointer-events: auto; }
+
 /* 顶部提示条（两套主题适配）：默认琥珀=警告，绿=成功，红=错误 */
 .notice-bar {
   background: color-mix(in srgb, var(--amber) 12%, transparent);

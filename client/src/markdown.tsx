@@ -1,5 +1,6 @@
 import { memo, useState, type ReactNode } from "react";
 import { Check, Copy } from "lucide-react";
+import { previewImage } from "./image-lightbox";
 
 /*
  * Markdown 渲染（bot 回答用）：手写解析器，全部拼 React 节点，
@@ -26,8 +27,13 @@ function RemoteImage({ src, alt }: { src: string; alt: string }) {
       </button>
     );
   }
-  return <img src={src} alt={alt} loading="lazy" referrerPolicy="no-referrer"
-    className="my-1 max-h-72 w-auto max-w-full rounded-xl border border-[var(--border)] object-contain" />;
+  return (
+    <button type="button" onClick={() => previewImage(src, alt)}
+      aria-label={`查看大图${alt ? `：${alt}` : ""}`} className="block cursor-zoom-in">
+      <img src={src} alt={alt} loading="lazy" referrerPolicy="no-referrer"
+        className="my-1 max-h-72 w-auto max-w-full rounded-xl border border-[var(--border)] object-contain" />
+    </button>
+  );
 }
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
