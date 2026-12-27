@@ -315,8 +315,8 @@ const prefsSchema = z.object({
   bubbleRadius: z.enum(["small", "medium", "large"]),
   // 界面缩放 %；default 让旧版本存的 prefs（没有这个字段）也能读回
   uiScale: z.union([z.literal(90), z.literal(100), z.literal(110), z.literal(125)]).default(100),
-  // 落地页问候里的用户名（设置里可改）；default 同上兼容旧 prefs
-  userName: z.string().trim().max(16).default("你"),
+  // 落地页问候里的用户名（设置里可改）；默认空白不预填，default 同上兼容旧 prefs
+  userName: z.string().trim().max(16).default(""),
   // 布局状态（侧栏宽度/段折叠）同样存服务端，刷新不丢；旧 prefs 缺字段用默认
   leftWidth: z.number().int().min(220).max(420).default(288),
   rightWidth: z.number().int().min(240).max(440).default(300),
@@ -645,7 +645,7 @@ async function deleteBlobs(ctx: Ctx, keys: string[]): Promise<void> {
 }
 
 /** 未配置好时单聊的占位回复，如实说明差什么、去哪配。称呼用个性化里设置的名字。 */
-function placeholderReply(member: MemberRow, userName = "你", detailed = true): string {
+function placeholderReply(member: MemberRow, userName = "朋友", detailed = true): string {
   // 协作者触发时用通用文案：不把启动命令等主人配置写进他能读到的消息里
   if (!detailed) {
     return `收到，${userName}，我是${member.name}，这条先记下。我还没配置好，暂时不能真实回复——请主人配好后再聊。\n（${member.name}占位回复 · 未配置）`;
@@ -1044,7 +1044,7 @@ function workPrompt(m: MemberRow): string {
 function buildTurns(
   member: MemberRow, history: MessageRow[], group: boolean,
   latestImages: { mime: string; imageBase64: string }[] = [],
-  userName = "你",
+  userName = "朋友",
   speakerName = userName,
 ): ChatTurn[] {
   const persona = [member.role, member.description].filter(Boolean).join("，");
@@ -1101,7 +1101,8 @@ async function recentHistory(ctx: Ctx, scope: ReturnType<typeof eq>): Promise<Me
 /** 让一位 bot 回复：配齐的聊天 AI 真实调用，失败如实报错；其余占位。回复写入消息流。
  * 本地 Ollama 的 localhost 服务端够不到：不写消息，返回待办交给浏览器直连本机，
  * 浏览器拿到回复后经 postLocalReply 写回（图片附件本地直连不带，只带文字）。 */
-/** 个性化里的用户名字（设置存服务端 prefs）；没存过/为空时与落地页问候一致兜底「你」。 */
+/** 个性化里的用户名字（设置存服务端 prefs）；没填时注册用户用注册昵称，
+ * 其余用通用称呼「朋友」，不预填任何人的名字。 */
 async function loadUserName(ctx: Ctx, idn: Identity): Promise<string> {
   const db = ctx.db<typeof schema>();
   const row = idn.kind === "auth-user" && idn.userId !== null
@@ -1115,7 +1116,7 @@ async function loadUserName(ctx: Ctx, idn: Identity): Promise<string> {
       if (parsed.success && parsed.data.userName.trim()) return parsed.data.userName.trim().slice(0, 16);
     } catch { /* 坏 prefs 用兜底名 */ }
   }
-  return idn.kind === "auth-user" ? (idn.name ?? "朋友") : "你";
+  return idn.kind === "auth-user" ? (idn.name ?? "朋友") : "朋友";
 }
 
 async function botRespond(
@@ -3085,6 +3086,53 @@ export const Actions = {
         passwordHash: await hashPassword(args.newPassword), failedCount: 0, lockedUntil: null,
       }).where(eq(schema.authUsers.id, args.userId));
       await db.delete(schema.authSessions).where(eq(schema.authSessions.userId, args.userId));
+      ctx.invalidateQueries();
+      return okTrue();
+    },
+  }),
+  adminDeleteUser: defineAction({
+    description: "管理员删除注册用户账号及其全部私人工作区数据（bot/房间/单聊/消息/附件/会话），不可恢复；不能删自己，也不能删管理员账号。",
+    request: z.object({ ...sessionField, userId: z.number().int() }),
+    response: okResponse,
+    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
+      const idn = await resolveIdentity(ctx, args.sessionToken);
+      if (!idn.isAdmin) return { ok: false, error: ADMIN_ONLY_ERROR };
+      if (idn.userId !== null && idn.userId === args.userId) {
+        return { ok: false, error: "不能删除自己" };
+      }
+      const db = ctx.db<typeof schema>();
+      const [user] = await db.select().from(schema.authUsers)
+        .where(eq(schema.authUsers.id, args.userId));
+      if (!user) return { ok: false, error: "这个账号不存在（可能已删）" };
+      if (user.role === "admin") {
+        return { ok: false, error: "不能删除管理员账号，先停用" };
+      }
+      const scope = `user:${user.id}`;
+      // 先收集要删的 blob（消息附件 + bot 头像），行删完再删文件，不留孤儿
+      const [memberRows, messageRows] = await Promise.all([
+        db.select().from(schema.members).where(eq(schema.members.ownerKey, scope)),
+        db.select({ attachments: schema.messages.attachments }).from(schema.messages)
+          .where(eq(schema.messages.ownerKey, scope)),
+      ]);
+      const memberIds = memberRows.map((m) => m.id);
+      const blobKeys = [
+        ...messageRows.flatMap((m) => attachmentBlobKeys([m])),
+        ...memberRows.map((m) => m.avatarBlobKey).filter(Boolean),
+      ];
+      await db.delete(schema.messages).where(eq(schema.messages.ownerKey, scope));
+      await db.delete(schema.conversations).where(eq(schema.conversations.ownerKey, scope));
+      await db.delete(schema.rooms).where(eq(schema.rooms.ownerKey, scope));
+      await db.delete(schema.folders).where(eq(schema.folders.ownerKey, scope));
+      if (memberIds.length > 0) {
+        await db.update(schema.tasks).set({ assigneeId: null })
+          .where(inArray(schema.tasks.assigneeId, memberIds));
+        await db.delete(schema.memberUsage)
+          .where(inArray(schema.memberUsage.memberId, memberIds));
+      }
+      await db.delete(schema.members).where(eq(schema.members.ownerKey, scope));
+      await db.delete(schema.authSessions).where(eq(schema.authSessions.userId, user.id));
+      await db.delete(schema.authUsers).where(eq(schema.authUsers.id, user.id));
+      await deleteBlobs(ctx, blobKeys);
       ctx.invalidateQueries();
       return okTrue();
     },

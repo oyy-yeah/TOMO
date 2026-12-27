@@ -201,7 +201,7 @@ type AppSettings = {
   density: "cozy" | "compact";
   bubbleRadius: "small" | "medium" | "large";
   uiScale: 90 | 100 | 110 | 125; // 界面缩放 %
-  userName: string; // 落地页问候里的名字，空 = 用默认「你」
+  userName: string; // 落地页问候里的名字，默认空白（不预填任何人的名字）；空 = 问候不带名字
   // 布局状态也存服务端，刷新/换设备不丢（旧 prefs 没有这些字段时用默认）
   leftWidth: number; rightWidth: number;
   botsSectionOpen: boolean; roomSectionOpen: boolean;
@@ -211,7 +211,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   sidebarDefault: "expanded", sendKey: "enter", fontSize: 14,
   wallpaper: "none", wallpaperOpacity: 70, wallpaperBlur: 0,
   sidebarOpacity: 100, accent: "neutral", density: "cozy", bubbleRadius: "medium", uiScale: 100,
-  userName: "你", leftWidth: 288, rightWidth: 300, botsSectionOpen: true, roomSectionOpen: true,
+  userName: "", leftWidth: 288, rightWidth: 300, botsSectionOpen: true, roomSectionOpen: true,
 };
 /** 把本地/服务端读到的设置逐项校验成完整 AppSettings，坏值回退默认。 */
 function normalizeSettings(raw: Partial<AppSettings> | null | undefined): AppSettings {
@@ -234,7 +234,7 @@ function normalizeSettings(raw: Partial<AppSettings> | null | undefined): AppSet
     density: raw.density === "compact" ? "compact" : "cozy",
     bubbleRadius: raw.bubbleRadius === "small" || raw.bubbleRadius === "large" ? raw.bubbleRadius : "medium",
     uiScale: raw.uiScale === 90 || raw.uiScale === 110 || raw.uiScale === 125 ? raw.uiScale : 100,
-    userName: typeof raw.userName === "string" ? raw.userName.slice(0, 16) : "你",
+    userName: typeof raw.userName === "string" ? raw.userName.slice(0, 16) : "",
     leftWidth: num(raw.leftWidth, 220, 420, 288),
     rightWidth: num(raw.rightWidth, 240, 440, 300),
     botsSectionOpen: raw.botsSectionOpen !== false,
@@ -265,29 +265,32 @@ function hasLocalSettings(): boolean {
  * 上次抽中的下标存 localStorage，下次抽取时避开。标题池顺序固定
  * （通用 12 条在前、时段 3 条在后，各时段条数一致），避开下标即避开原文。 */
 function greetingPools(userName: string, botName: string): { titles: string[]; subtitles: string[] } {
-  const u = userName.trim() || "你";
+  // 没填名字就用无名版问候，不预填任何人的名字；条数与带名版一致（下标避重逻辑不变）
+  const u = userName.trim();
+  const pre = u ? `${u}，` : "";
+  const suf = u ? `，${u}` : "";
   const b = botName;
   const hour = new Date().getHours();
-  const period = hour >= 5 && hour < 9 ? [`${u}，早上好`, `早，${u}`, `${u}，新的一天`]
-    : hour >= 9 && hour < 12 ? [`${u}，上午好`, `上午好，${u}`, `${u}，上午想做点什么`]
-    : hour >= 12 && hour < 14 ? [`${u}，中午好`, `中午好，${u}`, `${u}，歇一会儿再聊`]
-    : hour >= 14 && hour < 18 ? [`${u}，下午好`, `下午好，${u}`, `${u}，下午推进哪一件`]
-    : hour >= 18 && hour < 23 ? [`${u}，晚上好`, `晚上好，${u}`, `${u}，今晚聊点什么`]
-    : [`${u}，还没睡`, `夜深了，${u}`, `${u}，这么晚还有事`];
+  const period = hour >= 5 && hour < 9 ? [`${pre}早上好`, `早${suf}`, `${pre}新的一天`]
+    : hour >= 9 && hour < 12 ? [`${pre}上午好`, u ? `上午好${suf}` : "上午好，开始吧", `${pre}上午想做点什么`]
+    : hour >= 12 && hour < 14 ? [`${pre}中午好`, u ? `中午好${suf}` : "中午好，慢慢来", `${pre}歇一会儿再聊`]
+    : hour >= 14 && hour < 18 ? [`${pre}下午好`, u ? `下午好${suf}` : "下午好，继续", `${pre}下午推进哪一件`]
+    : hour >= 18 && hour < 23 ? [`${pre}晚上好`, u ? `晚上好${suf}` : "晚上好，慢慢聊", `${pre}今晚聊点什么`]
+    : [`${pre}还没睡`, `夜深了${suf}`, `${pre}这么晚还有事`];
   return {
     titles: [
       "今天聊点什么？",
-      `${u}，今天要干什么活`,
-      `${u}，想聊点什么`,
-      `来了，${u}`,
-      `${u}，从哪儿开始`,
+      `${pre}今天要干什么活`,
+      `${pre}想聊点什么`,
+      `来了${suf}`,
+      `${pre}从哪儿开始`,
       "今天想推进什么？",
-      `${u}，有事尽管说`,
-      `${u}，今天有什么想法`,
+      `${pre}有事尽管说`,
+      `${pre}今天有什么想法`,
       "有什么要处理的？",
-      `${u}，坐，慢慢说`,
+      `${pre}坐，慢慢说`,
       "今天先做哪一件？",
-      `${u}，我在这儿`,
+      `${pre}我在这儿`,
       ...period,
     ],
     subtitles: [
@@ -1111,7 +1114,7 @@ function AuthPage({ onDone, onClose }: { onDone: () => void; onClose?: () => voi
 }
 
 /* 设置里的账号与邀请码管理：管理员生成邀请码（明文只显示一次）、
- * 查看/撤销邀请码、停用用户、重置密码；注册用户可改密码、退出登录。 */
+ * 查看/撤销邀请码、停用/删除用户、重置密码；注册用户可改密码、退出登录。 */
 function AccountAdminPanel({ mode, username, isAdmin, onNotice, onPreviewAuth, onLoggedOut }: {
   mode: string; username: string | null; isAdmin: boolean;
   onNotice: (msg: string) => void; onPreviewAuth: () => void; onLoggedOut: () => void;
@@ -1125,6 +1128,7 @@ function AccountAdminPanel({ mode, username, isAdmin, onNotice, onPreviewAuth, o
   const [newPw, setNewPw] = useState("");
   const [resetFor, setResetFor] = useState<number | null>(null);
   const [resetPw, setResetPw] = useState("");
+  const [deleteFor, setDeleteFor] = useState<number | null>(null);
   const invites = useQuery({
     queryKey: ["admin-invites"], queryFn: () => api.adminListInviteCodes({}),
     enabled: isAdmin, staleTime: 10000,
@@ -1239,7 +1243,36 @@ function AccountAdminPanel({ mode, username, isAdmin, onNotice, onPreviewAuth, o
                         .catch((e: unknown) => onNotice(localizeError(e)))}>
                       {u.disabled ? "恢复" : "停用"}
                     </button>
+                    {u.role !== "admin" && (
+                      <button type="button" aria-label={`删除账号 ${u.username}`}
+                        className={`${smallBtn} text-[var(--red)]`}
+                        onClick={() => { setDeleteFor(deleteFor === u.id ? null : u.id); setResetFor(null); }}>
+                        删除
+                      </button>
+                    )}
                   </span>
+                  {deleteFor === u.id && (
+                    <span className="flex w-full flex-wrap items-center gap-1.5 pt-1">
+                      <span className="min-w-0 flex-1 text-[var(--red)]">
+                        删掉 {u.username} 和他的全部数据（bot/房间/聊天记录）？不可恢复。
+                      </span>
+                      <button type="button" aria-label={`确认删除账号 ${u.username}`}
+                        className={`${smallBtn} text-[var(--red)]`}
+                        onClick={() => void api.adminDeleteUser({ userId: u.id })
+                          .then((r) => {
+                            onNotice(r.ok ? `账号 ${u.username} 已删除` : r.error);
+                            if (r.ok) setDeleteFor(null);
+                            refreshAdmin();
+                          })
+                          .catch((e: unknown) => onNotice(localizeError(e)))}>
+                        确认删除
+                      </button>
+                      <button type="button" aria-label="取消删除账号" className={smallBtn}
+                        onClick={() => setDeleteFor(null)}>
+                        取消
+                      </button>
+                    </span>
+                  )}
                   {resetFor === u.id && (
                     <span className="flex w-full items-center gap-1.5 pt-1">
                       <input aria-label={`给 ${u.username} 的新密码`} type="password" value={resetPw}
@@ -2422,8 +2455,9 @@ export function App() {
     ? data.members.find((m) => m.id === Number(activeTab.slice(8)))
     : undefined;
   // 落地页问候文案（时段 + 随机轮换，见 greetingPools / greetingPick）
-  const greetingName = data.viewer.mode === "auth-user" && settings.userName === "你" && data.viewer.name
-    ? data.viewer.name : settings.userName;
+  // 没填名字时，注册用户用注册昵称问候；主人/协作者没填就无名问候，不预填
+  const greetingName = settings.userName.trim()
+    || (data.viewer.mode === "auth-user" ? data.viewer.name ?? "" : "");
   const greeting = landingBot ? greetingPools(greetingName, landingBot.name) : null;
   const greetingTitle = greeting?.titles[greetingPick.titleIdx % greeting.titles.length] ?? "今天聊点什么？";
   const greetingSubtitle = greeting?.subtitles[greetingPick.subIdx % greeting.subtitles.length] ?? "";
@@ -4710,7 +4744,7 @@ export function App() {
             <p className="pt-3 pb-0.5 text-[12px] font-medium text-[var(--faint)]">个性化</p>
             {settingRow("你的名字", (
               <input type="text" aria-label="你的名字" value={settings.userName} maxLength={16}
-                placeholder="你" autoComplete="off"
+                placeholder="怎么称呼你" autoComplete="off"
                 onChange={(e) => updateSettings({ userName: e.target.value })}
                 className="focus-glow w-36 min-w-0 rounded-lg border border-[var(--border)] bg-[var(--field-bg)] px-3 py-1.5 text-[13px] text-[var(--text)] outline-none placeholder:text-[var(--faint)]" />
             ))}
