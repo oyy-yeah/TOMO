@@ -420,3 +420,12 @@ button:hover, button:active, .no-hover-tint:hover, .no-hover-tint:active { backg
 @media (prefers-reduced-motion: reduce) {
   .msg-highlight { animation: none; background-color: color-mix(in srgb, var(--text) 10%, transparent); }
 }
+
+/* 落地页 ASCII 鲨鱼氛围层（ascii-sharks）：缓入不抢戏；键盘弹起时 credit
+ * 让位，避免贴到输入框边上。reduced-motion 时引擎只画静态一帧，淡入也关。 */
+@keyframes kf-landing-ocean { from { opacity: 0; } to { opacity: var(--ocean-opacity, 0.5); } }
+.landing-ocean { animation: kf-landing-ocean 900ms var(--ease-out) both; }
+html[data-kb="open"] .landing-credit { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .landing-ocean { animation: none; }
+}

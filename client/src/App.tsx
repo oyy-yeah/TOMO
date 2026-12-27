@@ -9,6 +9,7 @@ import type { Actions } from "../../server/src/actions";
 import { api, setSessionToken, type ApiResponse } from "./api";
 import { useSpaceViewer } from "@hatch/space-sdk/client";
 import { Markdown } from "./markdown";
+import { AsciiOcean } from "./ascii-ocean";
 import deepseekIcon from "./assets/icons/deepseek-color.svg";
 import openaiIcon from "./assets/icons/openai.svg";
 import claudeIcon from "./assets/icons/claude-color.svg";
@@ -4601,16 +4602,26 @@ export function App() {
             </div>
           )}
           {landingBot ? (
-            <div key={landingBot.id} className="slim-scroll flex flex-1 flex-col items-center justify-center overflow-y-auto px-4 py-4 md:py-8">
-              <div className="landing-avatar-wrap relative">
-                <span aria-hidden="true" className="landing-halo" />
-                <Avatar member={landingBot} size={96} />
+            <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+              {/* ASCII 鲨鱼氛围层（ascii-sharks，MIT）：铺满底层、不拦截点击，
+                  内容浮于上层；离开落地页即卸载停播。 */}
+              <AsciiOcean theme={theme} />
+              <div key={landingBot.id} className="slim-scroll relative z-10 flex flex-1 flex-col items-center justify-center overflow-y-auto px-4 py-4 md:py-8">
+                <div className="landing-avatar-wrap relative">
+                  <span aria-hidden="true" className="landing-halo" />
+                  <Avatar member={landingBot} size={96} />
+                </div>
+                <div key={`${greetingPick.titleIdx}-${greetingPick.subIdx}-${landingBot.id}`}>
+                  <h1 className="landing-title pt-5 text-center text-[22px] font-semibold tracking-tight text-[var(--text)]">{greetingTitle}</h1>
+                  <p className="landing-subtitle pt-1.5 text-center text-[13px] text-[var(--dim)]">{greetingSubtitle}</p>
+                </div>
+                <div className="landing-composer w-full max-w-2xl pt-7">{composerBlock}</div>
               </div>
-              <div key={`${greetingPick.titleIdx}-${greetingPick.subIdx}-${landingBot.id}`}>
-                <h1 className="landing-title pt-5 text-center text-[22px] font-semibold tracking-tight text-[var(--text)]">{greetingTitle}</h1>
-                <p className="landing-subtitle pt-1.5 text-center text-[13px] text-[var(--dim)]">{greetingSubtitle}</p>
-              </div>
-              <div className="landing-composer w-full max-w-2xl pt-7">{composerBlock}</div>
+              <a href="https://github.com/stackedlol/ascii-sharks" target="_blank" rel="noreferrer"
+                aria-label="ASCII 鲨鱼动画来自 ascii-sharks（作者 drewdi，MIT 协议）"
+                className="landing-credit absolute right-3 bottom-2 z-10 text-[10px] leading-none text-[var(--faint)] opacity-60 transition-opacity duration-200 hover:opacity-100">
+                ascii sharks · drewdi
+              </a>
             </div>
           ) : (
             <>

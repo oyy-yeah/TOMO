@@ -270,3 +270,4 @@ Key 填错了，或者 Key 和厂商对不上（比如把 DeepSeek 的 Key 填�
 
 - **AI 虚拟形象头像**（`client/src/assets/avatars/`）：按 **CC BY-NC-SA 4.0**（署名-非商业性使用-相同方式共享）使用与分发，保留原作者署名；再分发或改编时须以相同许可证共享，且不得用于商业目的。
 - **品牌图标**（`client/src/assets/icons/`）：来自 LobeHub Icons 静态 SVG，各品牌商标归其权利人所有，仅作标识对应 AI 服务之用。
+- **落地页 ASCII 鲨鱼动画**：来自 [ascii-sharks](https://github.com/stackedlol/ascii-sharks)（作者 drewdi / stackedlol），按 **MIT 协议**使用，感谢作者开源。源码 vendor 在 `client/src/vendor/ascii-sharks/`（含原 `LICENSE` 版权声明），仅做了透明舞台、深海蓝双主题调色、帧率上限与主题热切换等适配，模拟与绘制逻辑未改。
