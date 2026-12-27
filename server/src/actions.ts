@@ -22,8 +22,8 @@ const memberSchema = z.object({
   folderId: z.number().nullable(),
   avatarEmoji: z.string(), avatarColor: z.string(),
   avatarUrl: z.string().nullable(),
-  // 是否已配置好 + 还差什么（服务端判定）：协作者拿不到 endpoint/command 等配置字段，
-  // 界面靠这两个判断 bot 能不能聊/进房间，不必暴露配置本身
+  // 是否已配置好 + 还差什么（服务端判定）：只读协作者拿不到 endpoint/command 等
+  // 配置字段，界面靠这两个判断 bot 能不能聊/进房间，不必暴露配置本身
   configured: z.boolean(), missing: z.array(z.string()),
   // 额度状态（主人专属）：'insufficient' = 上次调用被厂商明确报余额不足，界面据此标灰
   quotaState: z.string(),
@@ -60,7 +60,8 @@ const stateResponse = z.object({
   rooms: z.array(roomSchema),
   conversations: z.array(conversationSchema),
   // 服务端判定的当前身份：界面据此裁剪入口（viewer hook 未加载时也不误露）
-  // canUse = 主人或 use/edit 协作者（使用层：拖动/文件夹/房间编辑/历史/虚拟形象）
+  // isOwner = 全功能权限（主人 / use·edit 协作者 / 注册用户本人工作区）；
+  // canUse 同为全功能或只读以上的使用层，view 协作者两者皆 false
   viewer: z.object({
     isOwner: z.boolean(), canUse: z.boolean(), name: z.string().nullable(),
     // mode: muse-owner/muse-collaborator = Muse 空间凭可信身份跳过登录；
@@ -74,21 +75,24 @@ const messagePageResponse = z.object({
   hasMore: z.boolean(),
 });
 type State = z.infer<typeof stateResponse>;
-/* 无权限不抛错刷 500：主人专属动作对协作者返回明确状态 { ok:false, error }，
+/* 无权限不抛错刷 500：全功能动作对只读身份返回明确状态 { ok:false, error }，
  * 界面把 error 当人话提示显示；成功时 error 为空串。 */
 const okResponse = z.object({ ok: z.boolean(), error: z.string() });
-const OWNER_ONLY_ERROR = "只有主人能做这个操作（改配置、删除、余额、全局设置），使用和拖动已对你开放";
+const OWNER_ONLY_ERROR = "这个操作需要全功能权限（主人或 use 协作者：改配置、删除、余额、全局设置），你现在是只读";
 const ownerOnly = (): z.infer<typeof okResponse> => ({ ok: false, error: OWNER_ONLY_ERROR });
 const USE_ONLY_ERROR = "这个操作需要使用权限，你现在是只读";
 const useOnly = (): z.infer<typeof okResponse> => ({ ok: false, error: USE_ONLY_ERROR });
 const okTrue = (): z.infer<typeof okResponse> => ({ ok: true, error: "" });
 
-/* ---------- 协作权限 ----------
- * TOMO 已分享给协作者（use）：使用层对协作者开放——拖动 bot 排序/进出文件夹、
- * 新建重命名文件夹、建房间与编辑房间成员、历史会话使用（打开/重命名自己的）、
- * 搜索、聊天、选虚拟形象；同享一份数据，后写入为准并靠版本号防同时改覆盖。
- * 不给协作者：改 bot 配置/API Key/性格设定、增删 bot、删房间/会话/文件夹、
- * 清聊天、导出、余额、全局设置——一律要求 ctx.viewer.isOwner。
+/* ---------- 协作权限（2026-12-27 欧阳确认全开）----------
+ * TOMO 与协作者共享使用：use/edit 协作者（Mob）与主人等同、共用同一份数据
+ * （scope='owner'，不做数据隔离）——改 bot 配置/API Key/人格、Key 池增删、
+ * 增删 bot、删房间/单聊/文件夹、清聊天、导出、余额、全局设置、账号与邀请码
+ * 管理（含生成邀请码、删注册账号）全部开放。Key 明文仍永不回显（只回
+ * hasApiKey / Key 池状态），协作者发言仍署名本人、不冒充主人。
+ * 边界不变：view 只读协作者/分享访客仍受限；服务器版未登录访客（无
+ * ctx.viewer、无会话 token）仍是 guest 只见登录页；注册用户之间数据隔离
+ * 不变，member 账号仍只能用自己工作区、不能管账号。
  * 服务端为准，界面隐藏只是体验。 */
 function isOwner(ctx: Ctx): boolean {
   return ctx.viewer?.isOwner === true;
@@ -111,7 +115,7 @@ function layoutVersion(rows: { id: number; sortOrder: number; folderId: number |
 }
 const STALE_LAYOUT_ERROR = "列表刚被其他人改过，已刷新到最新，再拖一次";
 /** 会话归属键：主人 'owner'；协作者用运行时验证过的 Muse ID（peer/onBehalfOf），
- * 拿不到 ID 时退到名字键，仍与主人隔离。 */
+ * 拿不到 ID 时退到名字键。只作署名/空白会话去重，全功能协作者读全部单聊。 */
 function viewerKey(ctx: Ctx): string {
   if (isOwner(ctx)) return "owner";
   const v = ctx.viewer;
@@ -121,7 +125,8 @@ function viewerKey(ctx: Ctx): string {
   if (v && "shareId" in v && v.shareId) return `share:${v.shareId}`;
   return `collaborator:${viewerName(ctx) ?? "协作者"}`;
 }
-/** 协作者能读的单聊：只有自己建的。主人全读。 */
+/** 能读的单聊：全功能身份（主人/use 协作者/注册用户本人）读工作区全部；
+ * 只读协作者只有自己建的。 */
 function canReadConversation(idn: Identity, conv: { createdBy: string; ownerKey: string }): boolean {
   if (conv.ownerKey !== idn.scope) return false;
   return idn.canConfig || conv.createdBy === idn.key;
@@ -142,16 +147,17 @@ function viewerName(ctx: Ctx): string | null {
  * 2) 服务端签发的会话 token（独立部署 AUTH_MODE=account，cookie 携带，
  *    服务端只存其 SHA-256 哈希，校验通过才算登录用户）。
  * 两样都没有 = guest，未登录，拿不到任何工作区数据，界面走登录/注册页。
- * 数据隔离：主人数据 scope='owner'（协作者按使用层共享），注册用户
- * scope='user:<id>' 私人工作区（自己的 bot/Key/房间/单聊/设置），互不可见。 */
+ * 数据隔离：主人数据 scope='owner'（use/edit 协作者全功能共享同一份），
+ * 注册用户 scope='user:<id>' 私人工作区（自己的 bot/Key/房间/单聊/设置），
+ * 互不可见；未登录访客 scope='guest' 拿不到任何数据。 */
 const sessionField = { sessionToken: z.string().max(200).default("") };
 type Identity = {
   kind: "muse-owner" | "muse-collaborator" | "auth-user" | "guest";
   scope: string;
-  /** 能改自己工作区的配置（Muse 主人 / 注册用户本人） */
+  /** 能改工作区全部配置（Muse 主人 / use·edit 协作者 / 注册用户本人） */
   canConfig: boolean;
   canUse: boolean;
-  /** 能生成邀请码/管用户（Muse 主人 / 注册管理员） */
+  /** 能生成邀请码/管用户（Muse 主人 / use·edit 协作者 / 注册管理员） */
   isAdmin: boolean;
   key: string;
   name: string | null;
@@ -254,6 +260,16 @@ async function resolveIdentity(ctx: Ctx, sessionToken = ""): Promise<Identity> {
       isAdmin: true, key: "owner", name: null, userId: null, username: null,
     };
   }
+  // use/edit 协作者与主人等同（全功能 + 管理员档）：Muse 可信身份优先于
+  // 会话 token，浏览器里残留的注册账号 token 不能把协作者降级成 member。
+  // 独立部署 viewer 恒空，不受影响，仍只认会话 token。
+  if (ctx.viewer && canUse(ctx)) {
+    return {
+      kind: "muse-collaborator", scope: "owner", canConfig: true,
+      canUse: true, isAdmin: true, key: viewerKey(ctx),
+      name: viewerName(ctx), userId: null, username: null,
+    };
+  }
   if (sessionToken) {
     try {
       const db = ctx.db<typeof schema>();
@@ -278,9 +294,11 @@ async function resolveIdentity(ctx: Ctx, sessionToken = ""): Promise<Identity> {
     } catch { /* 会话表未就绪等异常按未登录处理，不放行 */ }
   }
   if (ctx.viewer) {
+    // view 只读协作者/分享访客：能看房间与自己单聊，配置/删除/余额/设置/
+    // Key 池/账号管理一律不给（canConfig/isAdmin 皆 false）。
     return {
       kind: "muse-collaborator", scope: "owner", canConfig: false,
-      canUse: canUse(ctx), isAdmin: false, key: viewerKey(ctx),
+      canUse: false, isAdmin: false, key: viewerKey(ctx),
       name: viewerName(ctx), userId: null, username: null,
     };
   }
@@ -402,7 +420,8 @@ function missingText(m: Parameters<typeof missingConfig>[0]): string {
  * 池 Key 以 AES-GCM 加密存 provider_keys.key_cipher，明文永不下发前端、
  * 不进日志与导出；主密钥优先 TOMO_KEY_ENCRYPTION_SECRET 环境变量（独立部署），
  * 否则服务端随机生成存 key_vault（永不下发）。按 owner_key 隔离：
- * 注册用户只见自己的池，协作者（use）无权读/写池、也拿不到池内容。 */
+ * 注册用户只见自己的池；use/edit 协作者与主人共用同一池（可增删，
+ * 明文仍不回显），只读协作者与访客无权读/写池。 */
 const PROVIDERS: { id: string; name: string; endpoint: string }[] = [
   { id: "deepseek", name: "DeepSeek", endpoint: "https://api.deepseek.com/v1" },
   { id: "kimi", name: "Kimi", endpoint: "https://api.moonshot.cn/v1" },
@@ -681,13 +700,13 @@ async function loadMeta(ctx: Ctx, idn: Identity): Promise<State> {
   // 用 Key 池的 bot 在内存里注入池 Key 再判定配置状态（池空 = 差 API Key）
   const resolvedRows = await resolveMembers(ctx, idn.scope, memberRows);
   const members = await Promise.all(resolvedRows.map(async (m) => ({
-    // 角色/说明是主人写的配置备注，协作者不下发；只给名字/头像/类型/模型名够聊天
+    // 角色/说明是配置备注，只读身份不下发；全功能身份（主人/use 协作者）全给
     id: m.id, name: m.name,
     role: owner ? m.role : "", description: owner ? m.description : "", kind: m.kind,
     agentType: m.agentType, accessType: m.accessType, connectionStatus: effectiveStatus(m),
     presence: effectiveStatus(m) === "connected" ? "online" as const : "standby" as const,
-    // 配置字段只给主人：协作者只拿到模型名与 configured，够聊天和选模型；
-    // missing 明细（差 baseURL/Key…）同样只给主人，协作者只知未配置
+    // 配置字段只给全功能身份：只读身份只拿到模型名与 configured；
+    // missing 明细（差 baseURL/Key…）同样只给全功能身份。Key 明文永不下发
     endpoint: owner ? m.endpoint : "", model: m.model,
     hasApiKey: owner ? m.apiKey.length > 0 : false,
     keyProvider: owner ? m.keyProvider : "",
@@ -714,7 +733,7 @@ async function loadMeta(ctx: Ctx, idn: Identity): Promise<State> {
       id: r.id, name: r.name, memberIds: parseMemberIds(r.memberIds),
       createdAt: r.createdAt.toISOString(), updatedAt: r.updatedAt.toISOString(),
     })),
-    // 单聊按归属下发：协作者只拿到自己建的单聊，主人的单聊列表不外泄
+    // 单聊下发：全功能身份拿工作区全部单聊，只读协作者只有自己建的
     conversations: conversationRows
       .filter((c) => canReadConversation(idn, c))
       .map((c) => ({
@@ -797,7 +816,7 @@ async function deleteBlobs(ctx: Ctx, keys: string[]): Promise<void> {
 
 /** 未配置好时单聊的占位回复，如实说明差什么、去哪配。称呼用个性化里设置的名字。 */
 function placeholderReply(member: MemberRow, userName = "朋友", detailed = true): string {
-  // 协作者触发时用通用文案：不把启动命令等主人配置写进他能读到的消息里
+  // 只读身份触发时用通用文案：不把启动命令等配置写进他能读到的消息里
   if (!detailed) {
     return `收到，${userName}，我是${member.name}，这条先记下。我还没配置好，暂时不能真实回复——请主人配好后再聊。\n（${member.name}占位回复 · 未配置）`;
   }
@@ -1301,12 +1320,12 @@ async function botRespond(
   if (chatConfigured(cfg) && cfg.accessType === "local") {
     const base = parseBase(cfg.endpoint);
     if (!("error" in base) && base.loopback) {
-      // 本地 Ollama 在主人电脑上：只有主人浏览器能直连写回；
-      // 协作者触发时如实说明，不把 endpoint 交给协作者浏览器、也不伪造回复
+      // 本地 Ollama 在主人电脑上：全功能身份的浏览器可直连写回（协作者
+      // 浏览器连的是他自己电脑的 localhost）；只读身份触发时如实说明
       if (opts.allowLocal === false) {
         await db.insert(schema.messages).values({
           ownerKey: idn.scope, senderName: "系统", kind: "system",
-          content: `「${member.name}」是主人电脑上的本地 Ollama，协作者这边连不上。换一个厂商 bot 聊，或等主人在线时用。`,
+          content: `「${member.name}」是主人电脑上的本地 Ollama，你这边连不上。换一个厂商 bot 聊，或等主人在线时用。`,
           conversationId, roomId: conversationId === null ? opts.roomId ?? null : null,
         });
         return null;
@@ -1627,7 +1646,8 @@ export const Actions = {
     async handler(ctx, args): Promise<{ allowed: boolean; settings: Prefs | null; wallpaperImage: string }> {
       const idn = await resolveIdentity(ctx, args.sessionToken);
       await prepareWorkspace(ctx, idn);
-      // 个人设置/壁纸只给主人；协作者明确 allowed:false，用自己浏览器里的本地设置
+      // 全局设置/壁纸只给全功能身份（主人/use 协作者共用一份）；只读身份
+      // 明确 allowed:false，用自己浏览器里的本地设置
       if (!idn.canConfig) return { allowed: false, settings: null, wallpaperImage: "" };
       const db = ctx.db<typeof schema>();
       const [row] = idn.kind === "auth-user" && idn.userId !== null
@@ -1712,7 +1732,7 @@ export const Actions = {
     }),
     async handler(ctx, args): Promise<{ allowed: boolean; items: UsageInfo[] }> {
       const idn = await resolveIdentity(ctx, args.sessionToken);
-      // 余额只给主人；非主人明确 allowed:false + 空清单，不抛错刷 500
+      // 余额只给全功能身份；只读身份明确 allowed:false + 空清单，不抛错刷 500
       if (!idn.canConfig) return { allowed: false, items: [] };
       await prepareWorkspace(ctx, idn);
       const db = ctx.db<typeof schema>();
@@ -1812,7 +1832,7 @@ export const Actions = {
       await prepareWorkspace(ctx, idn);
       if (idn.kind === "guest") return { messages: [], hasMore: false };
       const db = ctx.db<typeof schema>();
-      // 只能读自己工作区的单聊/房间；协作者只能读自己建的单聊，别人的按不存在处理
+      // 只能读自己工作区的单聊/房间；只读协作者只能读自己建的单聊
       if (args.conversationId !== null) {
         const [conv] = await db.select().from(schema.conversations)
           .where(and(eq(schema.conversations.id, args.conversationId), eq(schema.conversations.ownerKey, idn.scope)));
@@ -1846,7 +1866,7 @@ export const Actions = {
       const db = ctx.db<typeof schema>();
       // LIKE 通配符转义：用户搜 %/_ 就按字面搜
       const pattern = `%${args.query.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-      // 协作者搜索范围：房间消息 + 自己单聊；主人单聊不进结果
+      // 搜索范围：全功能身份搜工作区全部；只读协作者房间 + 自己单聊
       const scope = idn.kind === "guest"
         ? sql`1 = 0`
         : idn.canConfig
@@ -1965,7 +1985,7 @@ export const Actions = {
     }),
     async handler(ctx, args) {
       const idn = await resolveIdentity(ctx, args.sessionToken);
-      // 存储统计只给主人真实计数；协作者明确 allowed:false，不再拿全零冒充统计
+      // 存储统计只给全功能身份真实计数；只读身份明确 allowed:false
       if (!idn.canConfig) {
         return { allowed: false, messages: 0, conversations: 0, rooms: 0, members: 0, attachments: 0, blobFiles: 0, blobBytes: 0 };
       }
@@ -2158,7 +2178,9 @@ export const Actions = {
         .filter((a) => a.kind === "image" && a.imageBase64)
         .map((a) => ({ mime: a.mime, imageBase64: a.imageBase64 }));
       const ownerCaller = idn.canConfig;
-      const speakerName = ownerCaller ? await loadUserName(ctx, idn) : (idn.name ?? "协作者");
+      // 全功能协作者与主人同权，但发言署名仍是本人，不冒充主人
+      const isCollaborator = idn.kind === "muse-collaborator";
+      const speakerName = isCollaborator ? (idn.name ?? "协作者") : await loadUserName(ctx, idn);
       const respondOpts = (botId: number) => ({
         // 模型覆盖只作用于所选 bot（单聊即该 bot），@ 到的其他成员用各自配置
         modelOverride: !conv && args.targetMemberId && botId !== args.targetMemberId ? "" : args.modelOverride,
@@ -2168,7 +2190,7 @@ export const Actions = {
       const [userMsg] = await db.insert(schema.messages).values({
         ownerKey: idn.scope,
         // 协作者消息如实署名协作者，不挂主人 member id、不冒充主人
-        senderId: ownerCaller ? owner?.id ?? null : null, senderName: speakerName, kind: "user",
+        senderId: isCollaborator ? null : owner?.id ?? null, senderName: speakerName, kind: "user",
         content: args.content, attachments: JSON.stringify(stored),
         conversationId: args.conversationId, roomId: room?.id ?? null,
       }).returning();
@@ -2439,9 +2461,9 @@ export const Actions = {
       const idn = await resolveIdentity(ctx, args.sessionToken);
       await prepareWorkspace(ctx, idn);
       const db = ctx.db<typeof schema>();
-      // 协作者只能按已保存配置拉聊天下拉的模型列表，不能带任意 endpoint/Key/池服务商让服务端代发请求
+      // 只读身份只能按已保存配置拉聊天下拉的模型列表，不能带任意 endpoint/Key/池服务商让服务端代发请求
       if (!idn.canConfig && (args.endpoint || args.apiKey || args.keyProvider || !args.memberId)) {
-        return { ok: false, models: [], message: "只有主人能用自定义 baseURL 拉模型列表" };
+        return { ok: false, models: [], message: "只读身份不能用自定义 baseURL 拉模型列表" };
       }
       const member = args.memberId
         ? (await db.select().from(schema.members).where(and(eq(schema.members.id, args.memberId), eq(schema.members.ownerKey, idn.scope))))[0]
@@ -2450,7 +2472,7 @@ export const Actions = {
       if (!args.endpoint && member && member.agentType !== "chat") {
         return { ok: false, models: [], message: member.agentType === "work" ? "工作 agent 没有模型列表，模型由 CLI 自己决定" : "手动成员没有模型列表" };
       }
-      // 本地 Ollama 模型列表在主人电脑上：协作者只看到当前已选模型，不代连
+      // 本地 Ollama 模型列表在主人电脑上：只读身份只看到当前已选模型，不代连
       if (!idn.canConfig && member?.accessType === "local") {
         return { ok: true, models: member.model ? [member.model] : [], message: "" };
       }
@@ -2499,7 +2521,7 @@ export const Actions = {
     },
   }),
   getKeyPool: defineAction({
-    description: "读取 Key 池状态：每个服务商是否已填 Key、几个 bot 在用、更新时间。只回状态，Key 明文永不下发。按账号隔离，协作者无权查看（allowed:false）。",
+    description: "读取 Key 池状态：每个服务商是否已填 Key、几个 bot 在用、更新时间。只回状态，Key 明文永不下发。主人与 use 协作者共用同一池，注册用户按账号隔离，只读身份无权查看（allowed:false）。",
     request: z.object({ ...sessionField }),
     response: z.object({
       allowed: z.boolean(),
@@ -2533,7 +2555,7 @@ export const Actions = {
     },
   }),
   saveProviderKey: defineAction({
-    description: "把某服务商的 API Key 存入 Key 池（AES-GCM 加密存服务端、永不回显）：之后建该服务商 bot（或聚合服务 OpenRouter/硅基流动的多模型 bot）自动带出，不用每个 bot 单独填。按账号隔离，协作者无权添加。",
+    description: "把某服务商的 API Key 存入 Key 池（AES-GCM 加密存服务端、永不回显）：之后建该服务商 bot（或聚合服务 OpenRouter/硅基流动的多模型 bot）自动带出，不用每个 bot 单独填。主人与 use 协作者共用同一池，注册用户按账号隔离。",
     request: z.object({ ...sessionField,
       providerId: z.string().trim().min(1).max(32),
       apiKey: z.string().trim().min(1, "先填 API Key").max(500, "API Key 太长，检查是不是粘多了"),
@@ -2561,7 +2583,7 @@ export const Actions = {
     },
   }),
   deleteProviderKey: defineAction({
-    description: "删除 Key 池里某服务商的 Key：用它的 bot 随即变为未配置（差 API Key），重新填入池后自动恢复。按账号隔离，协作者无权删除。",
+    description: "删除 Key 池里某服务商的 Key：用它的 bot 随即变为未配置（差 API Key），重新填入池后自动恢复。主人与 use 协作者共用同一池，注册用户按账号隔离。",
     request: z.object({ ...sessionField, providerId: z.string().trim().min(1).max(32) }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
@@ -2784,7 +2806,7 @@ export const Actions = {
     },
   }),
   renameConversation: defineAction({
-    description: "重命名与 bot 的单聊会话（协作者只能改自己建的单聊；删除会话仍只有主人）。",
+    description: "重命名与 bot 的单聊会话（全功能身份可改工作区全部单聊）。",
     request: z.object({ ...sessionField,
       id: z.number().int(),
       title: z.string().trim().min(1, "会话名称不能为空").max(100, "会话名称太长（最多 100 字）"),
@@ -2803,7 +2825,7 @@ export const Actions = {
   }),
 
   createRoom: defineAction({
-    description: "新建房间（多人群聊，主人或协作者）：起名并选择参与的 bot 成员（未配置好的 bot 不能加入，会被拒绝并说明差什么），房间里 @ 谁谁回复、@所有bot 全员依次回复。删除房间仍只有主人。",
+    description: "新建房间（多人群聊，主人或协作者）：起名并选择参与的 bot 成员（未配置好的 bot 不能加入，会被拒绝并说明差什么），房间里 @ 谁谁回复、@所有bot 全员依次回复。",
     request: z.object({ ...sessionField,
       name: z.string().trim().min(1, "房间名称不能为空").max(50, "房间名称太长（最多 50 字）"),
       memberIds: z.array(z.number().int()).max(50).default([]),
@@ -2831,7 +2853,7 @@ export const Actions = {
     },
   }),
   updateRoom: defineAction({
-    description: "修改房间（主人或协作者）：改名、增删参与的 bot 成员（未配置好的 bot 不能新加入；已在房间里变未配置的可以保留或移出）。带 expectedVersion（打开编辑时的房间名+成员指纹）时期间别人改过会拒绝并提示刷新，不覆盖对方改动。删除房间仍只有主人。",
+    description: "修改房间（主人或协作者）：改名、增删参与的 bot 成员（未配置好的 bot 不能新加入；已在房间里变未配置的可以保留或移出）。带 expectedVersion（打开编辑时的房间名+成员指纹）时期间别人改过会拒绝并提示刷新，不覆盖对方改动。",
     request: z.object({ ...sessionField,
       id: z.number().int(),
       name: z.string().trim().min(1, "房间名称不能为空").max(50, "房间名称太长（最多 50 字）"),
@@ -2908,7 +2930,7 @@ export const Actions = {
     },
   }),
   createFolder: defineAction({
-    description: "新建 bot 文件夹（分类 bot 用，主人或协作者），建好后把 bot 拖进去或在管理里移动归属。删除文件夹仍只有主人。",
+    description: "新建 bot 文件夹（分类 bot 用，主人或协作者），建好后把 bot 拖进去或在管理里移动归属。",
     request: z.object({ ...sessionField,
       name: z.string().trim().min(1, "文件夹名称不能为空").max(30, "文件夹名称太长（最多 30 字）"),
     }),
@@ -3039,9 +3061,9 @@ export const Actions = {
       if (member.agentType !== "chat") {
         return { ok: false, error: "虚拟形象只给聊天 bot，工作 agent 不用" };
       }
-      // 协作者不能清掉/删掉主人上传的头像：该 bot 用上传头像时只有主人能换虚拟形象
+      // 只读身份不能清掉上传的头像：该 bot 用上传头像时全功能身份才能换虚拟形象
       if (member.avatarBlobKey && !idn.canConfig) {
-        return { ok: false, error: "这个 bot 用的是主人上传的头像，只有主人能换成虚拟形象" };
+        return { ok: false, error: "这个 bot 用的是上传的头像，只读身份不能换成虚拟形象" };
       }
       await db.update(schema.members)
         .set({ avatarEmoji: `persona:${args.personaId}`, avatarBlobKey: "" })
@@ -3252,7 +3274,7 @@ export const Actions = {
     },
   }),
   adminCreateInviteCodes: defineAction({
-    description: "管理员生成邀请码（Muse 主人或注册管理员）：明文只在这一次返回里出现，库里只存哈希；默认一次性、30 天过期，朋友凭码注册。",
+    description: "管理员生成邀请码（Muse 主人/use 协作者或注册管理员）：明文只在这一次返回里出现，库里只存哈希；默认一次性、30 天过期，朋友凭码注册。",
     request: z.object({ ...sessionField,
       count: z.number().int().min(1).max(20).default(1),
       label: z.string().trim().max(50).default(""),
@@ -3274,7 +3296,7 @@ export const Actions = {
         await db.insert(schema.inviteCodes).values({
           codeHash: await sha256Hex(normalizeInviteCode(code)),
           label: args.label, role: args.role, maxUses: 1,
-          expiresAt, createdBy: idn.username ?? "muse-owner",
+          expiresAt, createdBy: idn.username ?? (idn.kind === "muse-collaborator" ? `collaborator:${idn.name ?? "协作者"}` : "muse-owner"),
         });
         codes.push({ code, role: args.role, expiresAt: expiresAt.toISOString() });
       }
@@ -3447,7 +3469,7 @@ export const Actions = {
     response: z.object({ ok: z.boolean(), seeded: z.number() }),
     async handler(ctx, args) {
       const idn = await resolveIdentity(ctx, args.sessionToken);
-      // 只给管理员（Muse 主人/注册管理员）：独立部署首批码走服务端环境变量
+      // 只给管理员（Muse 主人/use 协作者/注册管理员）：独立部署首批码走服务端环境变量
       // 种子（standalone 启动时注入哈希），未登录访客绝不能自种 admin 码接管
       if (!idn.isAdmin) return { ok: false, seeded: 0 };
       const db = ctx.db<typeof schema>();

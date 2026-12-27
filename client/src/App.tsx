@@ -390,7 +390,7 @@ const AVATAR_COLORS = ["#334155", "#134e4a", "#713f12", "#4c1d95", "#831843", "#
 const isBot = (m: Member) => m.kind !== "owner" || m.agentType === "chat";
 /* bot 是否配置好（与服务端同一判定）：聊天 AI 缺 baseURL/模型/Key（本地 Ollama 可无 Key）、
  * 工作 agent 缺启动命令、手动成员没有接入方式，都算未配置——未配置不能加入房间/群聊。 */
-// 服务端判定（协作者拿不到配置字段，界面只看 configured/missing）
+// 服务端判定（只读身份拿不到配置字段，界面只看 configured/missing）
 const missingConfig = (m: Member): string[] => m.missing ?? [];
 const botConfigured = (m: Member) => m.configured === true;
 const missingText = (m: Member) =>
@@ -1158,8 +1158,8 @@ type NoticeKind = "success" | "warn" | "error";
 
 /* 设置里的账号与邀请码管理：管理员生成邀请码（明文只显示一次）、
  * 查看/撤销邀请码、停用/删除用户、重置密码；注册用户可改密码、退出登录。 */
-function AccountAdminPanel({ mode, username, isAdmin, onNotice, onPreviewAuth, onLoggedOut }: {
-  mode: string; username: string | null; isAdmin: boolean;
+function AccountAdminPanel({ mode, username, viewerName, isAdmin, onNotice, onPreviewAuth, onLoggedOut }: {
+  mode: string; username: string | null; viewerName: string | null; isAdmin: boolean;
   onNotice: (msg: string, kind?: NoticeKind) => void; onPreviewAuth: () => void; onLoggedOut: () => void;
 }) {
   const queryClient = useQueryClient();
@@ -1207,6 +1207,8 @@ function AccountAdminPanel({ mode, username, isAdmin, onNotice, onPreviewAuth, o
         <span className="text-[13px] text-[var(--text)]">当前身份</span>
         <span className="text-[12px] text-[var(--dim)]">
           {mode === "muse-owner" ? "Muse 主人（跳过登录）"
+            : mode === "muse-collaborator"
+              ? `Muse 协作者${viewerName ? ` ${viewerName}` : ""}${isAdmin ? "（与主人同权 · 管理员）" : "（只读）"}`
             : mode === "auth-user" ? `${username ?? ""}${isAdmin ? " · 管理员" : ""}`
             : mode}
         </span>
@@ -1367,7 +1369,7 @@ function AccountAdminPanel({ mode, username, isAdmin, onNotice, onPreviewAuth, o
           </button>
         </>
       )}
-      {mode === "muse-owner" && (
+      {(mode === "muse-owner" || (mode === "muse-collaborator" && isAdmin)) && (
         <button type="button" aria-label="预览登录注册页" onClick={onPreviewAuth}
           className="pressable-soft mt-1 flex w-full items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--panel-2)] py-2.5 text-[13px] font-medium text-[var(--text)] hover:bg-[var(--surface-alt)]">
           预览登录 / 注册页
@@ -1380,8 +1382,8 @@ function AccountAdminPanel({ mode, username, isAdmin, onNotice, onPreviewAuth, o
 
 /* 设置里的 Key 池：按服务商统一存一份 Key（服务端加密、不回显），
  * 建 bot 选服务商自动带出；聚合服务（OpenRouter/硅基流动）一把 Key
- * 可建多个不同模型的 bot。只在主人设置里出现，协作者看不到本面板，
- * 服务端同样拒绝协作者读/写池。 */
+ * 可建多个不同模型的 bot。只在全功能身份的设置里出现（主人/use 协作者
+ * 共用同一池），只读身份看不到本面板，服务端同样拒绝其读/写池。 */
 type KeyPoolItem = ApiResponse<typeof api, "getKeyPool">["items"][number];
 function ProviderKeyRow({ preset, item, onNotice }: {
   preset: Preset; item?: KeyPoolItem; onNotice: (msg: string, kind?: NoticeKind) => void;
@@ -1478,10 +1480,11 @@ function KeyPoolPanel({ onNotice }: { onNotice: (msg: string, kind?: NoticeKind)
 
 export function App() {
   const queryClient = useQueryClient();
-  /* 协作权限：身份以服务端 getState.viewer 为准、viewer hook 优先（加载更快）；
-   * 两边都还没确认时按非主人渲染，协作者首屏不闪主人入口。使用层对 use
-   * 协作者开放（拖动/文件夹/房间编辑/历史/虚拟形象/搜索/聊天）；改配置、
-   * 增删 bot、删房间会话、设置、余额入口仍只给主人（服务端为准）。 */
+  /* 协作权限（2026-12-27 全开）：use/edit 协作者与主人等同、共用同一份数据，
+   * 全部入口开放（改配置/Key 池/增删 bot/删房间会话文件夹/设置/余额/账号
+   * 管理）；view 只读协作者仍受限。身份以服务端 getState.viewer 为准、
+   * viewer hook 优先（加载更快）；两边都还没确认时按只读渲染，不闪入口。
+   * hasFullAccess = 主人 / use·edit 协作者 / 注册用户本人（自己工作区）。 */
   const viewer = useSpaceViewer();
   /* 元数据（成员/房间/会话）体积小：本地缓存秒开 + 20 秒轮询；
    * 消息单独分页查询（见下方 messagesQuery），不再全量跟着轮询。 */
@@ -1491,16 +1494,18 @@ export function App() {
     initialData: readMetaCache, initialDataUpdatedAt: 0,
   });
   useEffect(() => { if (state.data) writeMetaCache(state.data); }, [state.data]);
-  const isOwner = viewer ? viewer.you.owner : state.data?.viewer.isOwner === true;
+  const hasFullAccess = viewer
+    ? viewer.you.owner || viewer.you.role === "use" || viewer.you.role === "edit"
+    : state.data?.viewer.isOwner === true;
   const canUse = viewer
     ? viewer.you.owner || viewer.you.role === "use" || viewer.you.role === "edit"
     : state.data?.viewer.canUse === true;
-  const isOwnerRef = useRef(isOwner);
-  isOwnerRef.current = isOwner;
-  // 自动触发的服务端调用（余额轮询/设置保存）只在确认是主人时发，避免无权限报错刷屏
-  const isKnownOwner = isOwner;
-  const isKnownOwnerRef = useRef(isKnownOwner);
-  isKnownOwnerRef.current = isKnownOwner;
+  const hasFullAccessRef = useRef(hasFullAccess);
+  hasFullAccessRef.current = hasFullAccess;
+  // 自动触发的服务端调用（余额轮询/设置保存）只在确认全功能时发，避免无权限报错刷屏
+  const isKnownFullAccess = hasFullAccess;
+  const isKnownFullAccessRef = useRef(isKnownFullAccess);
+  isKnownFullAccessRef.current = isKnownFullAccess;
   /* 主人专属动作无权限时服务端返回 { ok:false, error }（不抛 500）：
    * 这里转成异常走各处既有的人话报错通道（顶部提示/弹窗内就地显示）。 */
   const ensureOk = async <T extends { ok: boolean; error: string }>(call: Promise<T>): Promise<T> => {
@@ -1585,9 +1590,9 @@ export function App() {
     })), ...opts,
   });
   const setFolderCollapsed = useMutation({
-    // 折叠是纯视图状态：协作者只本地折叠，不写主人布局
+    // 折叠状态全功能身份写服务端共享布局；只读身份只本地折叠
     mutationFn: async (v: { id: number; collapsed: boolean }) =>
-      isOwnerRef.current ? ensureOk(api.setFolderCollapsed(v)) : { ok: true, error: "" },
+      hasFullAccessRef.current ? ensureOk(api.setFolderCollapsed(v)) : { ok: true, error: "" },
     onMutate: (v) => patchStateCache((s) => ({
       ...s, folders: s.folders.map((f) => (f.id === v.id ? { ...f, collapsed: v.collapsed } : f)),
     })), ...opts,
@@ -1665,12 +1670,12 @@ export function App() {
   const [confirmPrune, setConfirmPrune] = useState(false);
   const storageStats = useQuery({
     queryKey: ["storage-stats"], queryFn: () => api.storageStats({}),
-    enabled: settingsOpen && isKnownOwner, staleTime: 10000, retry: false,
+    enabled: settingsOpen && isKnownFullAccess, staleTime: 10000, retry: false,
   });
   // 底部用量栏：每 10 分钟自动强制刷新余额（页面可见时），手动刷新按钮同走 force
   const usageQuery = useQuery({
     queryKey: ["usage"], queryFn: () => api.getUsage({ force: false }),
-    enabled: isKnownOwner, staleTime: 10 * 60 * 1000, retry: false,
+    enabled: isKnownFullAccess, staleTime: 10 * 60 * 1000, retry: false,
   });
   /* 变灰规则：只有明确余额不足/欠费（查到余额 0，或上次调用被厂商明确报欠费）
    * 才标灰（左栏头像+名字+状态点、底栏对应项）。无法查询≠不可用——通义千问
@@ -1695,7 +1700,7 @@ export function App() {
   const usageRefreshingRef = useRef(false);
   const lastUsageRefreshRef = useRef(Date.now());
   const refreshUsage = useCallback(async (silent = false) => {
-    if (!isKnownOwnerRef.current || usageRefreshingRef.current) return;
+    if (!isKnownFullAccessRef.current || usageRefreshingRef.current) return;
     usageRefreshingRef.current = true;
     setUsageRefreshing(true);
     try {
@@ -2132,8 +2137,8 @@ export function App() {
   /* 设置落盘：本地缓存立即写（首屏秒开），服务端防抖 350ms 存（滑杆连拖不刷接口）；
    * 关设置弹窗（点空白/Esc/×）、切后台、关页面时 flush 立即存，刷新不丢。 */
   const flushSettingsSave = useCallback(() => {
-    // 协作者设置只存自己浏览器本地，不覆盖主人服务端设置
-    if (!isKnownOwnerRef.current) return;
+    // 全局设置全功能身份存服务端共享（主人/use 协作者同一份）；只读只存本地
+    if (!isKnownFullAccessRef.current) return;
     window.clearTimeout(settingsSaveTimer.current);
     settingsSaveTimer.current = undefined;
     void ensureOk(api.saveSettings({ settings: settingsRef.current }))
@@ -2169,7 +2174,7 @@ export function App() {
     let cancelled = false;
     void api.getSettings({}).then((r) => {
       if (cancelled) return;
-      // 协作者：服务端设置不下发，本地设置自用，不迁移也不覆盖主人设置
+      // 只读身份：服务端设置不下发，本地设置自用，不迁移也不覆盖共享设置
       if (!r.allowed) { settingsLoadedRef.current = true; return; }
       if (r.wallpaperImage) {
         setCustomWallpaper(r.wallpaperImage);
@@ -2178,7 +2183,7 @@ export function App() {
         // 服务端没壁纸图、本地有：迁上去，之后刷新/换设备都在
         try {
           const localImg = localStorage.getItem(WALLPAPER_IMG_KEY);
-          if (localImg && isKnownOwnerRef.current) void ensureOk(api.saveWallpaper({ image: localImg })).catch(() => undefined);
+          if (localImg && isKnownFullAccessRef.current) void ensureOk(api.saveWallpaper({ image: localImg })).catch(() => undefined);
         } catch { /* 忽略 */ }
       }
       if (settingsDirtyRef.current) return;
@@ -2284,7 +2289,7 @@ export function App() {
       try { localStorage.setItem(WALLPAPER_IMG_KEY, dataUrl); } catch { /* 本地缓存写不下，服务端为准 */ }
       updateSettings({ wallpaper: "custom" });
       try {
-        if (isKnownOwnerRef.current) await ensureOk(api.saveWallpaper({ image: dataUrl }));
+        if (isKnownFullAccessRef.current) await ensureOk(api.saveWallpaper({ image: dataUrl }));
       } catch (e) {
         setWallpaperError(`壁纸没存到服务端，刷新后可能丢失：${localizeError(e)}`);
       }
@@ -2297,7 +2302,7 @@ export function App() {
     if (settings.wallpaper === "custom") {
       try { localStorage.removeItem(WALLPAPER_IMG_KEY); } catch { /* 忽略 */ }
       setCustomWallpaper(null);
-      if (isKnownOwnerRef.current) void ensureOk(api.saveWallpaper({ image: "" })).catch((e: unknown) => {
+      if (isKnownFullAccessRef.current) void ensureOk(api.saveWallpaper({ image: "" })).catch((e: unknown) => {
         setWallpaperError(`壁纸清除没同步到服务端，刷新后可能还在：${localizeError(e)}`);
       });
     }
@@ -2381,10 +2386,10 @@ export function App() {
     confirmDeleteBotId, confirmDeleteConvId, confirmDeleteFolderId, dragBotId,
     usageOpen, leftOpen, rightOpen, roomHistoryOpen, searchOpen, isNarrow, leftCollapsed]);
 
-  // 确认身份后清掉无权界面状态，不留残入口：非主人清配置/设置，
+  // 确认身份后清掉无权界面状态，不留残入口：非全功能清配置/设置，
   // 无使用权限再清管理模式/房间编辑/文件夹编辑等使用层状态
   useEffect(() => {
-    if (!isOwner) {
+    if (!hasFullAccess) {
       setMemberForm(null);
       setSettingsOpen(false);
     }
@@ -2395,7 +2400,7 @@ export function App() {
       setFolderEdit(null);
       setMoveMenu(null);
     }
-  }, [isOwner, canUse]);
+  }, [hasFullAccess, canUse]);
   const data = state.data;
   const lastMsgId = loadedMessages[loadedMessages.length - 1]?.id ?? 0;
   const nearBottomRef = useRef(true);
@@ -2601,9 +2606,12 @@ export function App() {
     ? data.members.find((m) => m.id === Number(activeTab.slice(8)))
     : undefined;
   // 落地页问候文案（时段 + 随机轮换，见 greetingPools / greetingPick）
-  // 没填名字时，注册用户用注册昵称问候；主人/协作者没填就无名问候，不预填
-  const greetingName = settings.userName.trim()
-    || (data.viewer.mode === "auth-user" ? data.viewer.name ?? "" : "");
+  // 问候署名：协作者用自己名字（共享设置里的名字是主人的，不冒充）；
+  // 注册用户没填名字用注册昵称；主人用设置里的名字，没填就无名问候
+  const greetingName = data.viewer.mode === "muse-collaborator"
+    ? data.viewer.name ?? ""
+    : settings.userName.trim()
+      || (data.viewer.mode === "auth-user" ? data.viewer.name ?? "" : "");
   const greeting = landingBot ? greetingPools(greetingName, landingBot.name) : null;
   const greetingTitle = greeting?.titles[greetingPick.titleIdx % greeting.titles.length] ?? "今天聊点什么？";
   const greetingSubtitle = greeting?.subtitles[greetingPick.subIdx % greeting.subtitles.length] ?? "";
@@ -2814,7 +2822,7 @@ export function App() {
     if (currentBot && isBot(currentBot)) {
       enterBot(currentBot);
       window.setTimeout(() => inputRef.current?.focus(), 80);
-    } else if (isOwner) {
+    } else if (hasFullAccess) {
       setMemberForm("new");
     } else {
       setNotice("还没有可聊的 bot，等主人添加并配置好再来");
@@ -2825,7 +2833,7 @@ export function App() {
     const text = raw.trim();
     if (!text.startsWith("/")) return false;
     const head = text.split(/\s+/)[0] ?? "";
-    if (head === "/成员") { if (isOwner) setMemberForm("new"); else setNotice("只有主人能添加 bot"); return true; }
+    if (head === "/成员") { if (hasFullAccess) setMemberForm("new"); else setNotice("只读身份不能添加 bot"); return true; }
     return false;
   };
 
@@ -3017,7 +3025,7 @@ export function App() {
   };
   const mentionMatch = draft.match(/@([^\s@]*)$/);
   const slashOpen = draft.startsWith("/") && !draft.includes(" ") && !menuDismissed;
-  const slashCandidates = slashOpen && isOwner ? COMMANDS.filter((c) => c.cmd.startsWith(draft)) : [];
+  const slashCandidates = slashOpen && hasFullAccess ? COMMANDS.filter((c) => c.cmd.startsWith(draft)) : [];
   /* @ 提示：房间里首项是「所有bot」（房内已配置依次回复、未配置跳过），
    * 其后是房内 bot；单聊/落地页只有 bot 本人列表。输入已打的字过滤。 */
   type MentionCandidate = { kind: "all" } | { kind: "member"; m: Member };
@@ -3255,11 +3263,11 @@ export function App() {
               aria-expanded={moveMenu?.memberId === m.id} title="移动到文件夹"
               onClick={(e) => openMoveMenu(e, m.id)}
               className={`flex h-7 w-9 md:w-7 items-center justify-center rounded-md hover:bg-[var(--hover)] hover:text-[var(--text)] ${moveMenu?.memberId === m.id ? "bg-[var(--hover)] text-[var(--text)]" : "text-[var(--dim)]"}`}><FolderInput size={13} /></button>
-            {isOwner && (
+            {hasFullAccess && (
             <button type="button" aria-label={`编辑 ${m.name}`} onClick={() => { setMemberForm(m); setLeftOpen(false); }}
               className="flex h-7 w-9 md:w-7 items-center justify-center rounded-md text-[var(--dim)] hover:bg-[var(--hover)] hover:text-[var(--text)]"><Pencil size={13} /></button>
             )}
-            {!isOwner ? null : m.kind === "owner" && m.agentType !== "chat" ? (
+            {!hasFullAccess ? null : m.kind === "owner" && m.agentType !== "chat" ? (
               <span aria-hidden="true" className="w-9 shrink-0 md:w-7" />
             ) : confirmDeleteBotId === m.id ? (
               <button type="button" data-confirm-delete aria-label={`确认删除 ${m.name}`}
@@ -3432,7 +3440,7 @@ export function App() {
             <button type="button" aria-label={`重命名文件夹 ${f.name}`} title="重命名"
               onClick={() => { setFolderDraft(f.name); setFolderEdit(f.id); setConfirmDeleteFolderId(null); }}
               className={folderActionCls}><Pencil size={12} /></button>
-            {!isOwner ? null : confirmDeleteFolderId === f.id ? (
+            {!hasFullAccess ? null : confirmDeleteFolderId === f.id ? (
               <button type="button" data-confirm-delete aria-label={`确认删除文件夹 ${f.name}（bot 回到未分类）`}
                 title="删文件夹，bot 回到未分类"
                 onClick={() => { deleteFolder.mutate(f.id); setConfirmDeleteFolderId(null); }}
@@ -3487,7 +3495,7 @@ export function App() {
           {data.members.filter((m) => m.connectionStatus === "connected").length} 已接入
         </span>
       </div>
-      {topBot && (isOwner ? (
+      {topBot && (hasFullAccess ? (
         <button type="button" aria-label={`编辑 ${topBot.name} 的头像与资料`} onClick={() => { setMemberForm(topBot); setLeftOpen(false); }}
           className="focus-ring-inset no-hover-tint mx-auto mt-3 block h-[54px] w-[54px] flex-none rounded-2xl p-0 leading-none">
           <Avatar member={topBot} size={54} />
@@ -3544,7 +3552,7 @@ export function App() {
         {sectionHead("Bot", botsSectionOpen || !!query, () => setBotsSectionOpen((v) => !v), canUse ? (
           <>
             <button type="button" aria-pressed={manageMode}
-              aria-label={manageMode ? "完成 bot 管理" : isOwner ? "管理 bot（增删、编辑、排序）" : "管理 bot（排序、移动到文件夹）"}
+              aria-label={manageMode ? "完成 bot 管理" : hasFullAccess ? "管理 bot（增删、编辑、排序）" : "管理 bot（排序、移动到文件夹）"}
               onClick={() => { setManageMode((v) => !v); setConfirmDeleteBotId(null); if (!botsSectionOpen) setBotsSectionOpen(true); }}
               className={`${sectionActionCls} ${manageMode ? "bg-[var(--surface-alt)] font-medium text-[var(--text)]" : ""}`}>
               {manageMode ? "完成" : "管理"}
@@ -3558,7 +3566,7 @@ export function App() {
                 setConfirmDeleteFolderId(null);
               }}
               className={`${sectionActionCls} w-11 px-0 md:w-7`}><FolderPlus size={15} /></button>
-            {isOwner && (
+            {hasFullAccess && (
             <button type="button" aria-label="添加 bot" title="添加 bot" onClick={() => { setMemberForm("new"); setLeftOpen(false); }}
               className={`${sectionActionCls} w-11 px-0 md:w-7`}><Plus size={15} /></button>
             )}
@@ -3583,7 +3591,7 @@ export function App() {
                 </ul>
               )}
               {data.members.length === 0 && data.folders.length === 0 && folderEdit !== "new" && (
-                <p className="px-3 py-1 text-[12px] text-[var(--faint)]">{isOwner ? "还没有 bot，点 + 添加" : "还没有 bot"}</p>
+                <p className="px-3 py-1 text-[12px] text-[var(--faint)]">{hasFullAccess ? "还没有 bot，点 + 添加" : "还没有 bot"}</p>
               )}
             </div>
           </div>
@@ -3606,7 +3614,7 @@ export function App() {
                       <span className="tnum shrink-0 text-[11px] text-[var(--faint)]">{room.memberIds.length} 位</span>
                     </button>
                     {canUse && (
-                    <button type="button" aria-label={isOwner ? `编辑房间 ${room.name}（改名、成员、删除）` : `编辑房间 ${room.name}（改名、成员）`}
+                    <button type="button" aria-label={hasFullAccess ? `编辑房间 ${room.name}（改名、成员、删除）` : `编辑房间 ${room.name}（改名、成员）`}
                       onClick={() => { setRoomForm(room); setLeftOpen(false); }}
                       className="reveal-on-hover focus-ring-inset no-hover-tint flex h-7 w-11 md:w-7 shrink-0 items-center justify-center rounded-md text-[var(--faint)] hover:text-[var(--text)]">
                       <Pencil size={12} />
@@ -3619,7 +3627,7 @@ export function App() {
           ) : <p className="px-3 py-1 text-[12px] text-[var(--faint)]">{query ? "没有匹配的房间" : canUse ? "还没有房间，点 + 新建" : "还没有房间"}</p>
         ))}
       </div>
-      {isOwner && (
+      {hasFullAccess && (
       <div className="shrink-0 pt-1">
         <button type="button" aria-label="打开设置" title="设置"
           onClick={() => { setConfirmClear(false); setConfirmPrune(false); setSettingsTab("appearance"); setSettingsOpen(true); setLeftOpen(false); }}
@@ -3793,7 +3801,7 @@ export function App() {
           </div>
         )}
       </div>
-      {isOwner && (
+      {hasFullAccess && (
       <button type="button" aria-label="打开设置" title="设置"
         onClick={() => { hideTip(); setConfirmClear(false); setConfirmPrune(false); setSettingsTab("appearance"); setSettingsOpen(true); }}
         onMouseEnter={(e) => showTip(e, "设置")} onMouseLeave={hideTip}
@@ -3984,7 +3992,7 @@ export function App() {
   const rightPanel = (
     <div className="drawer-scroll slim-scroll flex h-full flex-col overflow-y-auto px-4 pt-safe-offset-3 pb-safe-offset-4">
       <div className="flex items-center justify-end gap-0.5">
-        {detailBot && isOwner && (
+        {detailBot && hasFullAccess && (
           <button type="button" aria-label={`编辑 ${detailBot.name} 的资料`} title="编辑资料"
             onClick={() => { setMemberForm(detailBot); if (isNarrow) setRightOpen(false); }} className={iconBtnCls}><Pencil size={14} /></button>
         )}
@@ -4012,7 +4020,7 @@ export function App() {
                     <button type="button" aria-label={`重命名会话 ${c.title || detailBot.name}`} onClick={() => setConvRename(c)}
                       className="reveal-on-hover focus-ring-inset no-hover-tint flex h-6 w-9 shrink-0 items-center justify-center rounded text-[var(--faint)] hover:text-[var(--text)] md:w-6"><Pencil size={11} /></button>
                     )}
-                    {isOwner && (confirmDeleteConvId === c.id ? (
+                    {hasFullAccess && (confirmDeleteConvId === c.id ? (
                       <button type="button" data-confirm-delete aria-label="确认删除会话"
                         onClick={() => { deleteConversation.mutate(c.id); closeConvTab(c.id); pruneTabState([`conv:${c.id}`]); setConfirmDeleteConvId(null); }}
                         className="shrink-0 rounded border border-[var(--border)] bg-[var(--panel-2)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--red)] hover:bg-[var(--surface-alt)]">确认</button>
@@ -4031,9 +4039,9 @@ export function App() {
                 AI 虚拟形象{resolvePersona(detailBot)
                   ? ` · ${PERSONA_BY_ID[resolvePersona(detailBot) ?? ""]?.name ?? ""}` : "（选头像）"}
               </h3>
-              {!isOwner && detailBot.avatarUrl ? (
+              {!hasFullAccess && detailBot.avatarUrl ? (
                 <p className="px-2 py-1 text-[12px] text-[var(--faint)]">
-                  这个 bot 用的是主人上传的头像，只有主人能换成虚拟形象。
+                  这个 bot 用的是上传的头像，只读身份不能换成虚拟形象。
                 </p>
               ) : (
               <div className="grid grid-cols-5 gap-1.5" role="group"
@@ -4201,8 +4209,8 @@ export function App() {
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-[13px] font-medium">{c.m.name}</span>
                           {botConfigured(c.m)
-                            ? <span className="block text-[11px] text-[var(--faint)]">{isOwner ? `${connLabel(c.m)} · ${accessLabel(c.m)}` : connLabel(c.m)}</span>
-                            : <span className="block text-[11px] text-[var(--amber)]">{isOwner ? `未配置 · ${missingText(c.m)}` : "未配置"}</span>}
+                            ? <span className="block text-[11px] text-[var(--faint)]">{hasFullAccess ? `${connLabel(c.m)} · ${accessLabel(c.m)}` : connLabel(c.m)}</span>
+                            : <span className="block text-[11px] text-[var(--amber)]">{hasFullAccess ? `未配置 · ${missingText(c.m)}` : "未配置"}</span>}
                         </span>
                       </button>
                     ))}
@@ -4286,7 +4294,7 @@ export function App() {
                                         onPointerDown={(e) => e.preventDefault()} onMouseDown={(e) => e.preventDefault()}
                                         onClick={() => {
                                           if (activeRoom && !activeConv && !botConfigured(m)) {
-                                            setNotice(isOwner
+                                            setNotice(hasFullAccess
                                               ? `${m.name} 还没配置好（${missingText(m)}），配好前不能在房间里回复。点左侧他的编辑先去配置。`
                                               : `${m.name} 还没配置好，配好前不能在房间里回复。等主人配好再聊。`);
                                             setComposerPop(null);
@@ -4416,12 +4424,12 @@ export function App() {
               {(() => {
                 const soloBot = landingBot ?? activeConvBot;
                 if (soloBot && !botConfigured(soloBot)) {
-                  return <p role="status" className="anim-toast mt-1 text-[12px] text-[var(--amber)]">{isOwner
+                  return <p role="status" className="anim-toast mt-1 text-[12px] text-[var(--amber)]">{hasFullAccess
                     ? `${soloBot.name} 还没配置好（${missingText(soloBot)}），配好才能真实回复。点左侧他的编辑去配置。`
                     : `${soloBot.name} 还没配置好，配好才能真实回复。等主人配好再聊。`}</p>;
                 }
                 if (activeRoom && !activeConv && roomMembers.length > 0 && !roomMembers.some(botConfigured)) {
-                  return <p role="status" className="anim-toast mt-1 text-[12px] text-[var(--amber)]">{isOwner
+                  return <p role="status" className="anim-toast mt-1 text-[12px] text-[var(--amber)]">{hasFullAccess
                     ? "这个房间里的 bot 都还没配置好，配好后才能回复。点左侧 bot 的编辑去配置。"
                     : "这个房间里的 bot 都还没配置好，配好后才能回复。等主人配好再聊。"}</p>;
                 }
@@ -4435,7 +4443,7 @@ export function App() {
   );
 
   // 移动端打字（输入框聚焦）时底部用量栏折叠收起，桌面端常显
-  const hideUsageBar = !isOwner || (isNarrow && composerFocused);
+  const hideUsageBar = !hasFullAccess || (isNarrow && composerFocused);
 
   return (
     <div style={rootStyle} className={`app-root relative flex flex-col overflow-hidden bg-[var(--bg)] text-[var(--text)] ${draggingSide ? "cursor-col-resize select-none" : ""} ${composerPop || plusOpen || (isNarrow && (slashOpen || mentionCandidates.length > 0)) ? "pop-lock" : ""}`}
@@ -4570,7 +4578,7 @@ export function App() {
                   title={configured ? m.name : `${m.name} 未配置 · ${missingText(m)}`}
                   onClick={() => {
                     if (!configured) {
-                      setNotice(isOwner
+                      setNotice(hasFullAccess
                         ? `${m.name} 还没配置好（${missingText(m)}），配好前不能在房间里回复。点左侧他的编辑先去配置。`
                         : `${m.name} 还没配置好，配好前不能在房间里回复。等主人配好再聊。`);
                       return;
@@ -4675,11 +4683,11 @@ export function App() {
                     <div className="flex h-full flex-col items-center justify-center px-6 text-center">
                       <p className="text-[17px] font-semibold tracking-tight text-[var(--text)]">还没有 bot</p>
                       <p className="pt-1.5 max-w-[320px] text-[13px] leading-relaxed text-[var(--dim)]">
-                        {isOwner
+                        {hasFullAccess
                           ? "从预设库选一个 AI，填上 API Key 就能聊；房间等需要群聊时再建。"
                           : "等主人添加并配置好 bot，就能在这里聊天。"}
                       </p>
-                      {isOwner && (
+                      {hasFullAccess && (
                         <button type="button" aria-label="添加 bot"
                           onClick={() => setMemberForm("new")}
                           className="pressable focus-ring-inset mt-5 flex items-center gap-1.5 rounded-full bg-[var(--btn-bg)] px-4 py-2 text-[13px] font-medium text-[var(--btn-text)] transition-colors duration-200 hover:bg-[var(--btn-hover)]">
@@ -4881,7 +4889,7 @@ export function App() {
             onDone={() => { setAuthPreview(false); setNotice("已登录（预览）", "success"); void state.refetch(); }} />
         </div>
       )}
-      {settingsOpen && isOwner && (
+      {settingsOpen && hasFullAccess && (
         <Modal title="设置" autoFocusField={false}
           onClose={() => { flushSettingsSave(); setSettingsOpen(false); setConfirmClear(false); setConfirmPrune(false); }}
           onDismiss={() => { if (confirmClear) setConfirmClear(false); else if (confirmPrune) setConfirmPrune(false); else { flushSettingsSave(); setSettingsOpen(false); } }}>
@@ -5044,7 +5052,7 @@ export function App() {
 
               </div>
             <AccountAdminPanel
-              mode={data.viewer.mode} username={data.viewer.username} isAdmin={data.viewer.isAdmin}
+              mode={data.viewer.mode} username={data.viewer.username} viewerName={data.viewer.name} isAdmin={data.viewer.isAdmin}
               onNotice={setNotice}
               onPreviewAuth={() => { setSettingsOpen(false); setAuthPreview(true); }}
               onLoggedOut={() => {
@@ -5061,7 +5069,7 @@ export function App() {
               <span className="tnum text-[12px] text-[var(--dim)]">
                 {storageStats.data?.allowed
                   ? `${storageStats.data.messages} 条消息 · ${storageStats.data.conversations} 个单聊 · ${storageStats.data.rooms} 个房间 · ${storageStats.data.attachments} 个附件 · 图片 ${fmtSize(storageStats.data.blobBytes)}`
-                  : storageStats.data ? "只有主人能看"
+                  : storageStats.data ? "只读身份不能看"
                   : storageStats.isError ? "没读到" : "…"}
               </span>
             </div>
@@ -5069,7 +5077,7 @@ export function App() {
               onClick={async () => {
                 try {
                   const payload = await exportChats.mutateAsync();
-                  if (!payload.allowed) throw new Error(payload.error || "只有主人能导出聊天记录");
+                  if (!payload.allowed) throw new Error(payload.error || "只读身份不能导出聊天记录");
                   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
                   const url = URL.createObjectURL(blob);
                   const a = document.createElement("a");
@@ -5150,7 +5158,7 @@ export function App() {
       {roomForm && canUse && (
         <RoomModal room={roomForm === "new" ? null : roomForm}
           members={data.members.filter(isBot)}
-          canConfigure={isOwner}
+          canConfigure={hasFullAccess}
           saving={createRoom.isPending || updateRoom.isPending}
           onClose={() => setRoomForm(null)}
           onSave={async (name, memberIds) => {
@@ -5170,7 +5178,7 @@ export function App() {
               setRoomForm(null);
             }
           }}
-          onDelete={roomForm !== "new" && isOwner ? async () => {
+          onDelete={roomForm !== "new" && hasFullAccess ? async () => {
             await deleteRoom.mutateAsync(roomForm.id);
             closeRoomTab(roomForm.id);
             pruneTabState([`room:${roomForm.id}`]);
@@ -5179,7 +5187,7 @@ export function App() {
             setRoomForm(null);
           } : undefined} />
       )}
-      {memberForm && isOwner && (
+      {memberForm && hasFullAccess && (
         <MemberModal member={memberForm === "new" ? null : memberForm} saving={saveMember.isPending}
           onTest={(v) => testConnection.mutateAsync(v)}
           onClose={() => setMemberForm(null)}
