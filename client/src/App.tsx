@@ -3556,8 +3556,9 @@ export function App() {
         <Search size={16} aria-hidden="true" />
       </button>
       {/* Bot 区独立上下滚动：bot 再多也只在这个区里滑，不挤压下面的
-          Room 固定区和设置按钮（两者始终可见）。 */}
-      <div className="slim-scroll mt-1.5 flex min-h-0 w-full flex-1 flex-col items-center overflow-x-hidden overflow-y-auto pb-1" onScroll={hideTip}>
+          Room 固定区和设置按钮（两者始终可见）。Bot 段收起时不再 flex-1
+          撑满整栏，只剩标题高度，Room 随即上移到标题正下方。 */}
+      <div className={`slim-scroll mt-1.5 flex w-full flex-col items-center overflow-x-hidden overflow-y-auto pb-1 ${botsSectionOpen ? "min-h-0 flex-1" : "shrink-0"}`} onScroll={hideTip}>
         {railSectionHead("Bot", botsSectionOpen, () => setBotsSectionOpen((v) => !v))}
         {botsSectionOpen && (
           data.folders.length === 0
@@ -3589,8 +3590,9 @@ export function App() {
         )}
       </div>
       {/* Room 固定区：钉在 Bot 滚动区下方不被挤走；房间多时区内自己滚动，
-          最高占栏高 45%，Bot 区至少留一半。 */}
-      <div className="flex max-h-[45%] w-full shrink-0 flex-col items-center">
+          最高占栏高 45%，Bot 区至少留一半。Bot 段收起时改接管剩余高度，
+          Room 紧跟 Bot 标题，房间多时可用满整栏滚动。 */}
+      <div className={`flex w-full flex-col items-center ${botsSectionOpen ? "max-h-[45%] shrink-0" : "min-h-0 flex-1"}`}>
         <div className="my-2 h-px w-8 shrink-0 bg-[var(--border-strong)]" aria-hidden="true" />
         {railSectionHead("Room", roomSectionOpen, () => setRoomSectionOpen((v) => !v))}
         {roomSectionOpen && (
