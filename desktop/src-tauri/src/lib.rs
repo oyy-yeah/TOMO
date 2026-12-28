@@ -9,6 +9,16 @@ use tauri_plugin_opener::OpenerExt;
 const DEFAULT_SERVER: &str = "http://115.29.166.209/tomo/";
 const INJECT_JS: &str = include_str!("inject.js");
 
+/// 注入脚本 + 本机壳版本号（更新提示用，与 app-version.properties 对齐，
+/// Cargo.toml version 是打包时写入的同一版本）
+fn inject_script() -> String {
+    format!(
+        "window.__TOMO_DESKTOP_VERSION__ = {:?};\n{}",
+        env!("CARGO_PKG_VERSION"),
+        INJECT_JS
+    )
+}
+
 fn show_main(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
@@ -74,11 +84,24 @@ pub fn run() {
                 .theme(Some(tauri::Theme::Dark))
                 // 与网页深色底一致，加载时不闪白条
                 .background_color(tauri::window::Color(11, 12, 14, 255))
-                .initialization_script(INJECT_JS)
+                .initialization_script(&inject_script())
                 .on_navigation(move |nav_url| {
                     let scheme = nav_url.scheme();
                     if matches!(scheme, "about" | "data" | "blob") {
                         return true;
+                    }
+                    // 安装包下载（更新提示的「立即更新」等）交系统浏览器，
+                    // 不在壳里导航走
+                    let path = nav_url.path().to_ascii_lowercase();
+                    if matches!(scheme, "http" | "https")
+                        && (path.ends_with(".exe")
+                            || path.ends_with(".msi")
+                            || path.ends_with(".apk"))
+                    {
+                        let _ = handle
+                            .opener()
+                            .open_url(nav_url.to_string(), None::<&str>);
+                        return false;
                     }
                     let host = nav_url.host_str().unwrap_or("");
                     let internal = matches!(scheme, "http" | "https")

@@ -249,6 +249,25 @@ Windows 构建见 [windows/README.md](windows/README.md)。
    先传 APK 再改这个文件，避免用户点了下载却拿到旧包。
 5. 用户下次打开 App 收到更新提示，点「立即更新」下载覆盖安装，数据不丢。
 
+## Windows 桌面发版（维护者）
+
+与安卓同理：网页更新不用发版，壳改了才发新 EXE。桌面壳启动时查
+服务器上的 `desktop-version.json`，有新版弹窗提示下载覆盖安装。发版步骤：
+
+1. 改仓库根 `app-version.properties`：`VERSION_NAME` 升版、
+   `VERSION_CODE` +1；桌面三处版本同步改齐（`desktop/package.json`、
+   `desktop/src-tauri/Cargo.toml`、`desktop/src-tauri/tauri.conf.json`）。
+   提交并推 `main`。注意安卓的 `android-version.json` 不要跟着改，
+   否则安卓用户会收到没有新包的提示；下次打 APK 时再改它。
+2. 本地打包 EXE（见 [desktop/README.md](desktop/README.md)）。
+3. 把 EXE 上传到服务器，文件名固定 `TOMO-setup.exe`，即
+   `https://115.29.166.209/tomo/TOMO-setup.exe` 能直接下载（覆盖旧文件）。
+4. 改服务器上的 `desktop-version.json`：`versionName` 填新版本号，
+   `versionCode` 填 `VERSION_CODE`，`notes` 写更新说明，`exeUrl` 保持
+   `https://115.29.166.209/tomo/TOMO-setup.exe`；强制更新把 `force`
+   设为 `true`。先传 EXE 再改这个文件。
+5. 用户下次打开桌面版收到更新提示，点「立即更新」下载覆盖安装。
+
 ## 常见问题
 
 **测试连接报 401 / 鉴权失败**

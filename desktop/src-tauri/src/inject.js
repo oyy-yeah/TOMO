@@ -1,4 +1,4 @@
-// TOMO 桌面壳注入脚本：右键菜单 + Esc 关弹窗。
+// TOMO 桌面壳注入脚本：右键菜单 + Esc 关弹窗 + 壳更新提示。
 // 由 Rust initialization_script 注入。远程网页只有窗口控制权限
 // （capabilities/remote-window.json），顶栏走 window.__TAURI__，其余 API 不授予。
 (function () {
@@ -120,4 +120,116 @@
       if (btn) { e.preventDefault(); btn.click(); return; }
     }
   });
+
+  // ---- 壳更新提示 ----
+  // 启动查一次服务器 desktop-version.json（与安卓 android-version.json 同机制）：
+  // { versionName, versionCode, exeUrl, notes, force }
+  // 本机版本由 Rust 注入 window.__TOMO_DESKTOP_VERSION__。
+  // 查不到/超时/解析失败一律静默，不打扰使用。
+  function parseVer(v) {
+    var parts = String(v || "").replace(/^v/i, "").split(".");
+    var out = [];
+    for (var i = 0; i < 3; i++) {
+      var n = parseInt(parts[i], 10);
+      out.push(isNaN(n) ? 0 : n);
+    }
+    return out;
+  }
+  function isNewer(remote, local) {
+    var r = parseVer(remote), l = parseVer(local);
+    for (var i = 0; i < 3; i++) {
+      if (r[i] !== l[i]) return r[i] > l[i];
+    }
+    return false;
+  }
+
+  function showUpdate(info) {
+    if (!document.body || document.getElementById("tomo-update")) return;
+    var force = info.force === true;
+    var overlay = document.createElement("div");
+    overlay.id = "tomo-update";
+    overlay.setAttribute("role", "alertdialog");
+    overlay.style.cssText =
+      "position:fixed;inset:0;z-index:2147483646;display:flex;" +
+      "align-items:center;justify-content:center;background:rgba(0,0,0,.45);" +
+      "font:14px/1.6 'Segoe UI','Microsoft YaHei',sans-serif;";
+    var box = document.createElement("div");
+    box.style.cssText =
+      "width:min(380px,calc(100vw - 48px));padding:22px 24px;" +
+      "background:#17181c;color:#e8e6e1;border:1px solid rgba(255,255,255,.14);" +
+      "border-radius:14px;box-shadow:0 16px 48px rgba(0,0,0,.5);user-select:none;";
+    var title = document.createElement("div");
+    title.textContent = "发现新版本 v" + String(info.versionName).replace(/^v/i, "");
+    title.style.cssText = "font-size:16px;font-weight:600;margin-bottom:8px;";
+    box.appendChild(title);
+    if (info.notes) {
+      var notes = document.createElement("div");
+      notes.textContent = String(info.notes);
+      notes.style.cssText =
+        "color:rgba(232,230,225,.75);white-space:pre-wrap;margin-bottom:16px;";
+      box.appendChild(notes);
+    }
+    var row = document.createElement("div");
+    row.style.cssText = "display:flex;justify-content:flex-end;gap:10px;";
+    function btn(label, primary, fn) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.textContent = label;
+      b.style.cssText =
+        "padding:7px 18px;border-radius:8px;cursor:pointer;font:inherit;" +
+        (primary
+          ? "border:0;background:#e8e6e1;color:#17181c;font-weight:600;"
+          : "border:1px solid rgba(255,255,255,.25);background:transparent;color:inherit;");
+      b.addEventListener("click", fn);
+      return b;
+    }
+    if (!force) {
+      row.appendChild(btn("稍后", false, function () { overlay.remove(); }));
+    }
+    row.appendChild(btn("立即更新", true, function () {
+      // 安装包链接由壳的导航拦截交系统浏览器下载
+      var a = document.createElement("a");
+      a.href = info.exeUrl;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      if (!force) overlay.remove();
+    }));
+    box.appendChild(row);
+    overlay.appendChild(box);
+    document.body.appendChild(overlay);
+  }
+
+  function checkUpdate() {
+    var local = window.__TOMO_DESKTOP_VERSION__;
+    if (!local || !window.fetch) return;
+    // 同一会话只查一次（刷新/切页不重复弹）；强制更新不受此限
+    var seen = false;
+    try { seen = sessionStorage.getItem("tomo-update-checked") === "1"; } catch (e) {}
+    // 更新文件走 https 防篡改；路径跟随当前页面目录（默认 /tomo/）
+    var dir = location.pathname.replace(/[^/]*$/, "");
+    if (!/\/$/.test(dir)) dir += "/";
+    var url = "https://" + location.host + dir + "desktop-version.json";
+    var ctrl = window.AbortController ? new AbortController() : null;
+    var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, 5000) : null;
+    fetch(url, { cache: "no-store", signal: ctrl ? ctrl.signal : undefined })
+      .then(function (r) {
+        if (timer) clearTimeout(timer);
+        if (!r.ok) throw new Error("http " + r.status);
+        return r.json();
+      })
+      .then(function (info) {
+        if (!info || !info.versionName || !info.exeUrl) return;
+        if (!/^https?:\/\//i.test(String(info.exeUrl))) return;
+        if (!isNewer(info.versionName, local)) return;
+        if (seen && info.force !== true) return;
+        try { sessionStorage.setItem("tomo-update-checked", "1"); } catch (e) {}
+        if (document.body) showUpdate(info);
+        else document.addEventListener("DOMContentLoaded", function () {
+          showUpdate(info);
+        });
+      })
+      .catch(function () { /* 静默 */ });
+  }
+  checkUpdate();
 })();
