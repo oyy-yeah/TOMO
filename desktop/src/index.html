@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>TOMO</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #0b0c0e; color: #e8e6e1;
+        font-family: "Segoe UI", "Microsoft YaHei", sans-serif; }
+      body { display: grid; place-items: center; }
+      .box { text-align: center; }
+      .dot { width: 14px; height: 14px; margin: 0 auto 16px; border-radius: 50%;
+        background: #ede4d6; animation: pulse 1.2s ease-in-out infinite; }
+      @keyframes pulse { 50% { opacity: .35; transform: scale(.8); } }
+      p { margin: 0; font-size: 14px; opacity: .75; }
+    </style>
+  </head>
+  <body>
+    <!-- 仅作 frontendDist 占位/离线兜底：正常启动由 Rust 直接加载远程网页版 -->
+    <div class="box"><div class="dot"></div><p>正在打开 TOMO…</p></div>
+  </body>
+</html>

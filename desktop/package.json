@@ -1,0 +1,14 @@
+{
+  "description": "TOMO Tauri 套壳桌面端（套网页版）",
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  },
+  "name": "tomo-desktop",
+  "private": true,
+  "scripts": {
+    "build": "tauri build --bundles nsis",
+    "dev": "tauri dev",
+    "tauri": "tauri"
+  },
+  "version": "0.2.1"
+}

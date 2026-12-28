@@ -70,3 +70,10 @@ windows/TOMO/icon.ico
 dist/
 *.exe
 *.msi
+
+# ---- Desktop (Tauri) ----
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
+desktop/src-tauri/icons/*.png
+desktop/src-tauri/icons/*.ico
+desktop/package-lock.json
