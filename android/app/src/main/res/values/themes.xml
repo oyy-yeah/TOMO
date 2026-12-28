@@ -3,7 +3,7 @@
     <!-- 无标题栏深色主题，与 TOMO 网页暗色底一致，启动不闪白 -->
     <style name="Theme.TOMO" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/tomo_bg</item>
-        <!-- 初始与深色主题 --bg 一致不闪白；网页加载后由 TomoAndroid.setTheme 同步 -->
+        <!-- 初始与深色主题底色一致不闪白；网页加载后由 TomoAndroid.setTheme 同步 -->
         <item name="android:statusBarColor">@color/tomo_bg</item>
         <item name="android:navigationBarColor">@color/tomo_bg</item>
         <item name="android:windowLightStatusBar">false</item>
