@@ -29,6 +29,7 @@ Node.js、Python + Pillow。WebView2 运行时 Win11 自带，Win10 由安装包
 cd desktop
 npm install
 python -m pip install pillow
+# 把珍珠轨道原图复制为 desktop\tomo-icon-1024.png（或给脚本传原图路径）
 python make-icons.py
 npm run build
 ```
@@ -51,7 +52,8 @@ npm run build
 
 - 远程网页不授予 Tauri API 权限（`capabilities/default.json` 只有
   `core:default`），右键/Esc 由 Rust 注入脚本实现，网页被攻破也摸不到本地。
-- 图标不存仓库：`make-icons.py` 复用 `windows/make-icon.py` 画法生成，
+- 图标不存仓库：`make-icons.py` 直接缩放珍珠轨道原图 PNG 生成各尺寸，
+  不重画；原图放 `desktop/tomo-icon-1024.png` 或作为参数传入，
   产物已在 `.gitignore` 排除。
 - 默认服务器目前是 http 明文（IP 直连），登录信息传输未加密；
   服务器换域名 + HTTPS 后改 `src-tauri/src/lib.rs` 的 `DEFAULT_SERVER`。
