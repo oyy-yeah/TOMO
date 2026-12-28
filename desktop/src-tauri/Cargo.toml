@@ -1,6 +1,6 @@
 [package]
 name = "tomo-desktop"
-version = "0.2.2"
+version = "0.2.3"
 description = "TOMO Tauri 套壳桌面端"
 edition = "2021"
 

@@ -233,6 +233,24 @@ input[type="range"].setting-range {
  * 不再在栏上方留一条空隙；无刘海时就是普通 6px 上边距。 */
 .tab-bar-top { padding-top: calc(env(safe-area-inset-top, 0px) + 0.375rem); }
 
+/* 安卓壳内（html[data-shell="android"]，index.html 预绘制脚本按
+ * window.TomoAndroid 标记）：壳已用原生 insets padding 避开状态栏/
+ * 导航栏，网页再叠 env(safe-area-inset-*) 就双重预留、标签栏上方
+ * 多一段空白。壳内 safe-area 工具类去掉 env 部分、只留 offset 本身
+ *（数值按 Tailwind spacing 换算）；浏览器/iOS 无此标记，行为不变。 */
+html[data-shell="android"] .tab-bar-top { padding-top: 0.375rem; }
+html[data-shell="android"] .pt-safe-offset-3 { padding-top: 0.75rem; }
+html[data-shell="android"] .pt-safe-offset-5 { padding-top: 1.25rem; }
+html[data-shell="android"] .pt-safe-offset-6 { padding-top: 1.5rem; }
+html[data-shell="android"] .pb-safe { padding-bottom: 0; }
+html[data-shell="android"] .pb-safe-offset-3 { padding-bottom: 0.75rem; }
+html[data-shell="android"] .pb-safe-offset-4 { padding-bottom: 1rem; }
+html[data-shell="android"] .pb-safe-offset-5 { padding-bottom: 1.25rem; }
+html[data-shell="android"] .pb-safe-offset-6 { padding-bottom: 1.5rem; }
+html[data-shell="android"] .top-safe-offset-2 { top: 0.5rem; }
+html[data-shell="android"] .pr-safe { padding-right: 0; }
+html[data-shell="android"] .pl-safe { padding-left: 0; }
+
 /* 顶部提示条（两套主题适配）：默认琥珀=警告，绿=成功，红=错误 */
 .notice-bar {
   background: color-mix(in srgb, var(--amber) 12%, transparent);

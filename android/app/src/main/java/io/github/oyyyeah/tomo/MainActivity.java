@@ -197,11 +197,14 @@ public class MainActivity extends Activity {
         });
     }
 
-    /** 网页 → 原生主题桥：只暴露改系统栏颜色一个方法。 */
-    private class ThemeBridge {
+    /**
+     * 网页主题桥：保留接口兼容网页调用，但不改状态栏颜色
+     * （欧阳确认小米系统状态栏黑色没问题，只修标签栏上方空白段）。
+     */
+    public static class ThemeBridge {
         @JavascriptInterface
         public void setTheme(boolean dark) {
-            runOnUiThread(() -> applySystemBarTheme(dark));
+            // 状态栏保持系统黑色，不跟随网页主题
         }
     }
 

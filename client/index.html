@@ -11,6 +11,10 @@
          状态栏底色/图标明暗在首帧前就跟上，不留白条；壳不存在时容错跳过。 -->
     <script>
       try {
+        /* 安卓壳已用原生 insets padding 避开状态栏/导航栏，网页再叠
+           env(safe-area-inset-*) 会双重预留出一段空白；标记壳环境，
+           theme.css 据此把 safe-area 工具类只留 offset 本身。 */
+        if (window.TomoAndroid) document.documentElement.dataset.shell = "android";
         var t = localStorage.getItem("ai-team-theme");
         if (t !== "light" && t !== "dark") {
           t = window.matchMedia && matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
