@@ -25,12 +25,24 @@ WebView 加载 TOMO 网页版（默认 http://115.29.166.209/tomo/），界面�
 
 ## 发新版（维护者）
 
-1. 改 `app-version.properties`：`VERSION_NAME` 升版，`VERSION_CODE` +1。
-2. 提交并推到 `main`（改了 `android/`、`windows/` 或版本文件会自动触发），
-   或打标签 `v<VERSION_NAME>` 推送，或在 GitHub Actions 页手动 Run workflow
-   「Apps Release」。
-3. GitHub Actions 云端同时打安卓 APK 与 Windows EXE，自动创建/更新对应 Release，
-   附 SHA-256 校验文件。本地不需要装 Android Studio / Visual Studio。
+壳启动时会异步查 `https://115.29.166.209/tomo/android-version.json`
+（与网页版同目录，字段 `versionCode`/`versionName`/`apkUrl`/`notes`/`force`），
+服务器 `versionCode` 大于本机就弹窗提示下载覆盖安装；查不到静默不打扰。
+网页功能更新不用发版，只有壳本身改了才发新 APK。发版步骤：
+
+1. 改仓库根 `app-version.properties`：`VERSION_CODE` +1（必须比上一版大），
+   `VERSION_NAME` 升版（如 `0.2.1`）。提交并推 `main`。
+2. 打包 APK：本地 Android Studio 打，或推 `main` 触发 GitHub Actions
+   「Apps Release」云端打包（同时出 Windows EXE 并建 Release）。
+   **签名必须与上一版完全一致**（见下），换签名用户只能卸载重装。
+3. 把 APK 上传到服务器网页目录，文件名固定 `TOMO.apk`，即
+   `https://115.29.166.209/tomo/TOMO.apk` 能直接下载（覆盖旧文件）。
+4. 改服务器上的 `android-version.json`：`versionCode` 填新版
+   `VERSION_CODE`，`versionName` 填新版本号，`notes` 写更新说明，
+   `apkUrl` 保持 `https://115.29.166.209/tomo/TOMO.apk`；
+   强制更新时 `force` 设为 `true`（弹窗无「稍后」）。
+   先传 APK 再改这个文件，避免用户点了下载却拿到旧包。
+5. 用户下次打开 App 收到提示，点「立即更新」下载覆盖安装，数据不丢。
 
 注意：同版本号重复触发会覆盖该 Release 的安装包（versionCode 不变，
 用户感知不到升级），所以发版前务必先升版本号。
@@ -91,6 +103,8 @@ gradle assembleRelease
   `TOMO_SERVER_URL` 覆盖（自建服务器）。
 - 登录态靠网页 Cookie（WebView 已开启 Cookie 与 DOM 存储），
   清除 App 数据后需重新登录。
+- 启动查一次壳更新（`android-version.json`，见上「发新版」），
+  有新版弹窗引导下载覆盖安装，查不到静默；切前台不重复弹。
 - 文件/图片附件走系统文件选择器，支持多选；外链交系统浏览器打开；
   返回键先回退网页历史，无历史时退出 App。
 - 本地 Ollama：网页在手机上连 `localhost:11434` 指的是手机本身，

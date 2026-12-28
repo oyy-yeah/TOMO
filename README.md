@@ -229,6 +229,26 @@ printf %s 'TOMO-XXXX-XXXX-XXXX' | sha256sum   # 得到哈希
 维护者发版、版本管理与安卓签名配置见 [android/README.md](android/README.md)，
 Windows 构建见 [windows/README.md](windows/README.md)。
 
+## 安卓发版（维护者）
+
+网页功能更新不用发版：安卓壳加载的是服务器网页，服务端更新后 App 打开
+就是新版。只有壳本身改了（图标、WebView 设置、更新提示等）才发新 APK。
+壳启动时会查服务器上的 `android-version.json`，有新版弹窗提示用户下载
+覆盖安装。发版步骤：
+
+1. 改仓库根 `app-version.properties`：`VERSION_CODE` +1（必须比上一版大），
+   `VERSION_NAME` 升版（如 `0.2.1`）。提交并推 `main`。
+2. 打包 APK（Android Studio 或 CI 均可）。**签名必须与上一版完全一致**，
+   换签名用户就只能卸载重装；签名配置见 [android/README.md](android/README.md)。
+3. 把 APK 上传到服务器网页目录，文件名固定 `TOMO.apk`，即
+   `https://115.29.166.209/tomo/TOMO.apk` 能直接下载（覆盖旧文件）。
+4. 改服务器上的 `android-version.json`：`versionCode` 填新版的
+   `VERSION_CODE`，`versionName` 填新版本号，`notes` 写更新说明，
+   `apkUrl` 保持 `https://115.29.166.209/tomo/TOMO.apk`；
+   强制更新时把 `force` 设为 `true`（弹窗无「稍后」）。
+   先传 APK 再改这个文件，避免用户点了下载却拿到旧包。
+5. 用户下次打开 App 收到更新提示，点「立即更新」下载覆盖安装，数据不丢。
+
 ## 常见问题
 
 **测试连接报 401 / 鉴权失败**

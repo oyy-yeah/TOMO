@@ -80,6 +80,9 @@ public class MainActivity extends Activity {
         } else {
             webView.loadUrl(BuildConfig.SERVER_URL);
         }
+
+        // 启动查一次壳更新（异步，失败静默，不阻塞网页加载）
+        UpdateChecker.checkOnStartup(this);
     }
 
     private void setupWebView() {
