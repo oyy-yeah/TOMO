@@ -7,6 +7,7 @@ import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.net.Uri;
+import android.os.Build;
 import android.widget.Toast;
 
 import org.json.JSONObject;
@@ -113,7 +114,10 @@ final class UpdateChecker {
         try {
             PackageInfo info = activity.getPackageManager()
                     .getPackageInfo(activity.getPackageName(), 0);
-            return info.getLongVersionCode();
+            // getLongVersionCode 是 API 28+，minSdk 26 的老系统走旧字段
+            return Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                    ? info.getLongVersionCode()
+                    : info.versionCode;
         } catch (PackageManager.NameNotFoundException e) {
             return Long.MAX_VALUE; // 查不到本机版本就不提示，避免误弹
         }
