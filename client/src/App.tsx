@@ -187,6 +187,28 @@ type Theme = "dark" | "light";
 type Appearance = Theme | "system";
 const THEME_KEY = "ai-team-theme";
 const SETTINGS_KEY = "ai-team-settings";
+/* 状态栏/安全区跟随主题：同步 meta theme-color（浏览器/PWA 顶栏），并通知
+ * 安卓壳注入的 window.TomoAndroid.setTheme(isDark) 刷状态栏底色与图标明暗
+ * （深色主题深色栏+浅色图标，浅色主题浅色栏+深色图标）；壳不存在
+ * （普通浏览器/Muse 空间）时容错跳过。颜色与 theme.css 的 --bg 一致。
+ * index.html 预绘制阶段已先同步一次，这里覆盖挂载确认与每次主题切换。 */
+function syncThemeChrome(next: Theme) {
+  try {
+    let meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    if (!meta) {
+      meta = document.createElement("meta");
+      meta.name = "theme-color";
+      document.head.appendChild(meta);
+    }
+    meta.content = next === "dark" ? "#08090c" : "#f3f3f3";
+  } catch { /* meta 写不进不影响界面 */ }
+  try {
+    const shell = (window as unknown as {
+      TomoAndroid?: { setTheme?: (isDark: boolean) => void };
+    }).TomoAndroid;
+    shell?.setTheme?.(next === "dark");
+  } catch { /* 壳未注入或调用失败不影响网页 */ }
+}
 // 自定义壁纸图片（压缩后的 dataURL）单独存，避免撑大 settings JSON
 const WALLPAPER_IMG_KEY = "ai-team-wallpaper-img";
 type WallpaperId = "none" | "ocean" | "dusk" | "forest" | "amber" | "rose" | "graphite" | "custom";
@@ -2194,8 +2216,13 @@ export function App() {
     root.classList.add("theme-switching");
     root.dataset.theme = next;
     setTheme(next);
+    syncThemeChrome(next);
     window.clearTimeout(themeTimer.current);
     themeTimer.current = window.setTimeout(() => root.classList.remove("theme-switching"), 450);
+  }, []);
+  // 挂载时按预绘制已确定的主题再同步一次状态栏：壳注入晚于预绘制脚本时也能收到
+  useEffect(() => {
+    syncThemeChrome(document.documentElement.dataset.theme === "light" ? "light" : "dark");
   }, []);
   /* 设置落盘：本地缓存立即写（首屏秒开），服务端防抖 350ms 存（滑杆连拖不刷接口）；
    * 关设置弹窗（点空白/Esc/×）、切后台、关页面时 flush 立即存，刷新不丢。 */

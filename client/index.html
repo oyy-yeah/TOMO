@@ -4,7 +4,11 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
     <meta name="color-scheme" content="light dark" />
-    <!-- 主题预绘制：先读保存的选择，无保存时跟随系统，默认暗色；避免刷新闪烁 -->
+    <!-- 状态栏/顶栏颜色跟随主题（与 theme.css 的 --bg 一致），预绘制脚本按实际主题改写 -->
+    <meta name="theme-color" content="#08090c" />
+    <!-- 主题预绘制：先读保存的选择，无保存时跟随系统，默认暗色；避免刷新闪烁。
+         主题一确定就同步 theme-color 并通知安卓壳（window.TomoAndroid.setTheme），
+         状态栏底色/图标明暗在首帧前就跟上，不留白条；壳不存在时容错跳过。 -->
     <script>
       try {
         var t = localStorage.getItem("ai-team-theme");
@@ -12,7 +16,12 @@
           t = window.matchMedia && matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
         }
         document.documentElement.dataset.theme = t;
-      } catch (e) { /* 存储不可用时保持默认暗色 */ }
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.setAttribute("content", t === "dark" ? "#08090c" : "#f3f3f3");
+        if (window.TomoAndroid && typeof window.TomoAndroid.setTheme === "function") {
+          window.TomoAndroid.setTheme(t === "dark");
+        }
+      } catch (e) { /* 存储/壳不可用时保持默认暗色，不挡首屏 */ }
     </script>
     <!-- Empty inline icon: stops the browser fetching /favicon.ico, which
          lives outside the space's routes and fails auth. -->

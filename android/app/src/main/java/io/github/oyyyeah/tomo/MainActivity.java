@@ -5,11 +5,17 @@ import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.graphics.Color;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
 import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.DownloadListener;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -35,6 +41,7 @@ public class MainActivity extends Activity {
     private static final int FILE_CHOOSER_REQUEST = 1001;
 
     private WebView webView;
+    private FrameLayout rootView;
     private ProgressBar progressBar;
     private LinearLayout errorView;
     private ValueCallback<Uri[]> filePathCallback;
@@ -44,7 +51,8 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
 
         FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(Color.parseColor("#0b0e13"));
+        rootView = root;
+        root.setBackgroundColor(Color.parseColor("#08090c"));
 
         webView = new WebView(this);
         root.addView(webView, new FrameLayout.LayoutParams(
@@ -63,16 +71,25 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // 状态栏/导航栏透明主题下，给内容留出系统栏高度，避免网页顶栏被遮
+        // 内容延伸到系统栏下方，靠 insets padding 避开状态栏/导航栏/键盘，
+        // 系统栏区域透出 root 的主题色，不留白条也不遮网页顶栏
         root.setOnApplyWindowInsetsListener((view, insets) -> {
-            view.setPadding(insets.getSystemWindowInsetLeft(),
-                    insets.getSystemWindowInsetTop(),
-                    insets.getSystemWindowInsetRight(),
-                    insets.getSystemWindowInsetBottom());
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                android.graphics.Insets bars = insets.getInsets(
+                        WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                int ime = insets.getInsets(WindowInsets.Type.ime()).bottom;
+                view.setPadding(bars.left, bars.top, bars.right, Math.max(bars.bottom, ime));
+            } else {
+                view.setPadding(insets.getSystemWindowInsetLeft(),
+                        insets.getSystemWindowInsetTop(),
+                        insets.getSystemWindowInsetRight(),
+                        insets.getSystemWindowInsetBottom());
+            }
             return insets;
         });
 
         setContentView(root);
+        applySystemBarTheme(true); // 初始深色，网页预绘制随即按实际主题同步
         setupWebView();
 
         if (savedInstanceState != null) {
@@ -99,6 +116,10 @@ public class MainActivity extends Activity {
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(true);
+
+        // 网页主题同步状态栏/导航栏颜色与图标明暗（网页侧 applyTheme 调用，
+        // index.html 预绘制阶段也会调，首屏就不留白条）
+        webView.addJavascriptInterface(new ThemeBridge(), "TomoAndroid");
 
         CookieManager cookieManager = CookieManager.getInstance();
         cookieManager.setAcceptCookie(true);
@@ -174,6 +195,68 @@ public class MainActivity extends Activity {
                 openExternal(Uri.parse(url));
             }
         });
+    }
+
+    /** 网页 → 原生主题桥：只暴露改系统栏颜色一个方法。 */
+    private class ThemeBridge {
+        @JavascriptInterface
+        public void setTheme(boolean dark) {
+            runOnUiThread(() -> applySystemBarTheme(dark));
+        }
+    }
+
+    /**
+     * 状态栏/导航栏跟随 TOMO 主题：颜色与网页 --bg 一致
+     * （深色 #08090c / 浅色 #f3f3f3），图标明暗反过来保证可读。
+     * 内容区已用 insets padding 避开系统栏，这里只管颜色，不留白条。
+     */
+    private void applySystemBarTheme(boolean dark) {
+        int barColor = Color.parseColor(dark ? "#08090c" : "#f3f3f3");
+        if (rootView != null) {
+            rootView.setBackgroundColor(barColor);
+        }
+        Window window = getWindow();
+        window.setStatusBarColor(barColor);
+        window.setNavigationBarColor(barColor);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            // 关掉系统给系统栏加的对比度蒙层，避免顶部多一条灰白带
+            window.setStatusBarContrastEnforced(false);
+            window.setNavigationBarContrastEnforced(false);
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            // 内容延伸进刘海区，cutout 处也是主题色而非留白
+            WindowManager.LayoutParams lp = window.getAttributes();
+            lp.layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            window.setAttributes(lp);
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.setDecorFitsSystemWindows(false);
+            WindowInsetsController controller = window.getInsetsController();
+            if (controller != null) {
+                int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                controller.setSystemBarsAppearance(dark ? 0 : mask, mask);
+            }
+        } else {
+            View decor = window.getDecorView();
+            int flags = decor.getSystemUiVisibility()
+                    | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
+            if (dark) {
+                flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    flags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                }
+            } else {
+                flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                }
+            }
+            decor.setSystemUiVisibility(flags);
+        }
     }
 
     private LinearLayout buildErrorView() {
