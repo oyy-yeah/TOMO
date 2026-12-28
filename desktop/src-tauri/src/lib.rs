@@ -66,6 +66,14 @@ pub fn run() {
                 .inner_size(1280.0, 820.0)
                 .min_inner_size(900.0, 600.0)
                 .center()
+                // 无系统标题栏：顶栏（拖拽区+最小化/最大化/关闭）由网页在
+                // Tauri 环境下自绘，走 window.__TAURI__ 窗口 API
+                .decorations(false)
+                .shadow(true)
+                .resizable(true)
+                .theme(Some(tauri::Theme::Dark))
+                // 与网页深色底一致，加载时不闪白条
+                .background_color(tauri::window::Color(11, 12, 14, 255))
                 .initialization_script(INJECT_JS)
                 .on_navigation(move |nav_url| {
                     let scheme = nav_url.scheme();

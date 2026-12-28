@@ -6,6 +6,9 @@ Tauri 2 套壳 TOMO 网页版（默认 `http://115.29.166.209/tomo/`），界面
 
 ## 行为
 
+- **无边框顶栏**：没有系统标题白条，顶栏由网页自绘（拖拽区 +
+  最小化/最大化/关闭，参考 Alma 的简洁顶栏）；关闭按钮与关窗一致，
+  仍是最小化到托盘。窗口边缘照常拖拽缩放。
 - **托盘**：关窗 = 最小化到系统托盘（不退出）；托盘左键显示/隐藏，
   右键菜单「显示 TOMO / 退出」。
 - **全局快捷键**：`Ctrl+Shift+T` 显示/隐藏主窗口（被占用时静默失效，
@@ -50,8 +53,11 @@ npm run build
 
 ## 说明
 
-- 远程网页不授予 Tauri API 权限（`capabilities/default.json` 只有
-  `core:default`），右键/Esc 由 Rust 注入脚本实现，网页被攻破也摸不到本地。
+- 远程网页只授予窗口控制权限（`capabilities/remote-window.json`：
+  拖拽/最小化/最大化切换/关闭，仅限服务器与 localhost origin），
+  其余 Tauri API 不授予；右键/Esc 由 Rust 注入脚本实现，网页被攻破
+  也摸不到本地文件。用 `TOMO_SERVER_URL` 换其他域名时，要把新 origin
+  加进该文件的 `remote.urls` 重新打包，否则顶栏按钮无效。
 - 图标不存仓库：`make-icons.py` 直接缩放珍珠轨道原图 PNG 生成各尺寸，
   不重画；原图放 `desktop/tomo-icon-1024.png` 或作为参数传入，
   产物已在 `.gitignore` 排除。

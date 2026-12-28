@@ -203,6 +203,36 @@ input[type="range"].setting-range {
 .composer-overlay .composer-shell,
 .composer-overlay [data-composer-pop] { pointer-events: auto; }
 
+/* 聊天区禁选（2026-12-28 用户要求）：消息文字/代码块不让划选复制，
+ * 复制走气泡下方的复制图标（代码块自带复制按钮）；长按也不出系统菜单。
+ * 只挂消息滚动区，输入框与设置里的输入不受影响。 */
+.chat-no-select, .chat-no-select * {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.chat-no-select img { -webkit-user-drag: none; }
+
+/* 气泡复制图标：移动端常显（半透明小图标），桌面 hover/聚焦消息才出现；
+ * 已复制/失败反馈期间常显。 */
+.bubble-copy { opacity: 0.55; transition: opacity 0.15s ease, background-color 0.15s ease, color 0.15s ease; }
+.bubble-copy[data-state="done"], .bubble-copy[data-state="fail"] { opacity: 1; }
+@media (hover: hover) and (min-width: 1024px) {
+  .bubble-copy { opacity: 0; }
+  .msg-hover-scope:hover .bubble-copy,
+  .msg-hover-scope:focus-within .bubble-copy,
+  .bubble-copy:focus-visible { opacity: 1; }
+  .bubble-copy[data-state="done"], .bubble-copy[data-state="fail"] { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bubble-copy { transition: none; }
+}
+
+/* 移动端标签栏贴紧顶部（2026-12-28）：安全区留白收进标签栏内部，
+ * 栏背景铺满到屏幕顶边（刘海区同色），页签坐在安全区下方，
+ * 不再在栏上方留一条空隙；无刘海时就是普通 6px 上边距。 */
+.tab-bar-top { padding-top: calc(env(safe-area-inset-top, 0px) + 0.375rem); }
+
 /* 顶部提示条（两套主题适配）：默认琥珀=警告，绿=成功，红=错误 */
 .notice-bar {
   background: color-mix(in srgb, var(--amber) 12%, transparent);

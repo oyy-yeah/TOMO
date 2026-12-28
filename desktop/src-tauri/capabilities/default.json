@@ -1,6 +1,6 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
-  "description": "TOMO 桌面壳默认权限。远程网页不授予 Tauri API，右键/Esc 由注入脚本实现。",
+  "description": "TOMO 桌面壳默认权限（仅本地占位页）。远程网页的窗口控制权限在 remote-window.json，右键/Esc 由注入脚本实现。",
   "identifier": "default",
   "permissions": [
     "core:default"

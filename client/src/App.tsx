@@ -1,7 +1,7 @@
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type TouchEvent as ReactTouchEvent } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  ArrowUp, Check, CheckCircle2, ChevronDown, ChevronRight, ChevronUp, ClipboardPaste, ExternalLink, Eye, EyeOff, FileText, Folder, FolderInput, FolderOpen, FolderPlus, GripVertical, Hash, History, ImagePlus, Lightbulb, Loader2,
+  ArrowUp, Check, CheckCircle2, ChevronDown, ChevronRight, ChevronUp, ClipboardPaste, Copy, ExternalLink, Eye, EyeOff, FileText, Folder, FolderInput, FolderOpen, FolderPlus, GripVertical, Hash, History, ImagePlus, Lightbulb, Loader2,
   MessageSquare, PanelLeft, PanelRight, Paperclip, Pencil, PlugZap, Plus, RefreshCw, Search, Settings, SquarePen, Trash2, Users, X, XCircle,
 } from "lucide-react";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
@@ -10,6 +10,7 @@ import { api, setSessionToken, type ApiResponse } from "./api";
 import { useSpaceViewer } from "@hatch/space-sdk/client";
 import { Markdown } from "./markdown";
 import { ImageLightbox, previewImage } from "./image-lightbox";
+import { DesktopTitleBar } from "./desktop-shell";
 import { AsciiOcean } from "./ascii-ocean";
 import deepseekIcon from "./assets/icons/deepseek-color.svg";
 import openaiIcon from "./assets/icons/openai.svg";
@@ -939,6 +940,52 @@ function renderRich(content: string, memberNames: string[]) {
 }
 
 type BubbleAttachment = { name: string; size: number; kind: "image" | "text"; src?: string; fullSrc?: string };
+
+/* 复制文本：优先 Clipboard API，沙箱 iframe 里被拒时退回临时 textarea 的老办法
+ * （聊天区已禁选，兜底靠程序化 select，不受禁选影响）。 */
+async function copyTextToClipboard(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand("copy");
+      ta.remove();
+      return ok;
+    } catch { return false; }
+  }
+}
+
+/* 气泡复制图标（聊天区禁选后复制走这里）：bot 回答复制 Markdown 原文，
+ * 用户消息复制原文。移动端常显小图标，桌面 hover/聚焦消息才出现
+ * （.bubble-copy，见 theme.css）；点后短暂变「已复制」对勾反馈。 */
+function BubbleCopyButton({ text, label }: { text: string; label: string }) {
+  const [state, setState] = useState<"idle" | "done" | "fail">("idle");
+  useEffect(() => {
+    if (state === "idle") return;
+    const t = window.setTimeout(() => setState("idle"), 1600);
+    return () => window.clearTimeout(t);
+  }, [state]);
+  return (
+    <button type="button" data-state={state}
+      aria-label={state === "done" ? "已复制" : state === "fail" ? "复制失败" : label}
+      title={state === "done" ? "已复制" : "复制"}
+      onClick={() => { void copyTextToClipboard(text).then((ok) => setState(ok ? "done" : "fail")); }}
+      className="bubble-copy pressable focus-ring-inset no-hover-tint touch-exempt flex h-8 min-h-0 items-center justify-center gap-1 rounded-lg px-1.5 text-[11px] text-[var(--dim)] hover:bg-[var(--hover)] hover:text-[var(--text)]">
+      {state === "done"
+        ? <><Check size={13} aria-hidden="true" />已复制</>
+        : state === "fail"
+          ? <><XCircle size={13} aria-hidden="true" />复制失败</>
+          : <Copy size={13} aria-hidden="true" />}
+    </button>
+  );
+}
 /* 用户气泡（真实消息与乐观上屏共用同一副样子，撤换时不跳）。
  * 图片先显示缩略图（懒加载），点开走应用内大图预览（右上角 X / 点背景 / Esc 关闭）。 */
 function UserBubble({ content, atts, footer, memberNames, fontSize, bubblePad }: {
@@ -946,7 +993,7 @@ function UserBubble({ content, atts, footer, memberNames, fontSize, bubblePad }:
   memberNames: string[]; fontSize: number; bubblePad: string;
 }) {
   return (
-    <div className="flex flex-col items-end gap-1.5 px-4 sm:px-8">
+    <div className="msg-hover-scope flex flex-col items-end gap-1.5 px-4 sm:px-8">
       {atts.map((a, i) => a.kind === "image" && a.src ? (
         <button key={i} type="button" onClick={() => previewImage(a.fullSrc ?? a.src ?? "", a.name)}
           aria-label={`查看大图 ${a.name}`} className="pressable block max-w-[min(320px,85%)] cursor-zoom-in">
@@ -964,6 +1011,11 @@ function UserBubble({ content, atts, footer, memberNames, fontSize, bubblePad }:
         <div style={{ fontSize, borderRadius: "var(--bubble-radius) var(--bubble-radius) var(--bubble-tail) var(--bubble-radius)" }} className={`max-w-[85%] bg-[var(--user-bubble)] ${bubblePad} leading-relaxed break-words whitespace-pre-wrap text-[var(--text)] sm:max-w-[70%]`}>
           {renderRich(content, memberNames)}
         </div>
+      )}
+      {content && (
+        <span className="-mt-1 flex justify-end">
+          <BubbleCopyButton text={content} label="复制这条消息" />
+        </span>
       )}
       {footer}
     </div>
@@ -988,7 +1040,7 @@ const MessageRow = memo(function MessageRow({ msg, sender, memberNames, fontSize
       }))} />
   );
   return (
-    <div className="flex items-start gap-2.5 px-4 sm:px-8">
+    <div className="msg-hover-scope flex items-start gap-2.5 px-4 sm:px-8">
       <span className="mt-0.5 shrink-0"><Avatar member={sender} size={46} /></span>
       <div className="min-w-0 max-w-[88%] sm:max-w-[76%]">
         <p className="mb-1 flex items-center gap-2 text-[12px] text-[var(--faint)]">
@@ -998,6 +1050,11 @@ const MessageRow = memo(function MessageRow({ msg, sender, memberNames, fontSize
         <div style={{ fontSize, borderRadius: "var(--bubble-tail) var(--bubble-radius) var(--bubble-radius) var(--bubble-radius)" }} className={`border border-[var(--border)] bg-[var(--panel-2)] ${bubblePad} leading-relaxed text-[var(--text)]`}>
           <Markdown content={msg.content} mentions={memberNames} />
         </div>
+        {msg.content && (
+          <div className="flex pt-0.5">
+            <BubbleCopyButton text={msg.content} label={`复制 ${msg.senderName} 的这条回答`} />
+          </div>
+        )}
       </div>
     </div>
   );
@@ -2566,7 +2623,9 @@ export function App() {
   }, [composerPop, plusOpen]);
 
   if (state.isPending) return (
-    <div className="app-root flex bg-[var(--bg)]" role="status" aria-label="正在打开聊天">
+    <div className="app-root flex flex-col bg-[var(--bg)]" role="status" aria-label="正在打开聊天">
+      <DesktopTitleBar />
+      <div className="flex min-h-0 flex-1">
       <div className="hidden w-[280px] shrink-0 space-y-3 border-r border-[var(--border)] bg-[var(--panel)] p-4 md:block">
         {[0, 1, 2, 3, 4].map((i) => (
           <div key={i} className="flex items-center gap-3 py-1">
@@ -2580,23 +2639,30 @@ export function App() {
         <div className="skeleton h-4 w-2/3" />
         <div className="skeleton mt-4 h-16 w-full rounded-3xl" />
       </div>
+      </div>
     </div>
   );
   // 只认服务端新鲜返回的身份：本地缓存秒开时 viewer 是占位 guest，
   // 不能据此把 Muse 主人挡在登录页（dataUpdatedAt=0 表示还没拉到服务端）
   if (data?.viewer.mode === "guest" && state.dataUpdatedAt > 0) return (
-    <div className="app-root">
-      <AuthPage onDone={() => {
-        try { localStorage.removeItem(META_CACHE_KEY); localStorage.removeItem(MSG_CACHE_KEY); } catch { /* 忽略 */ }
-        queryClient.clear();
-        void state.refetch();
-      }} />
+    <div className="app-root flex flex-col">
+      <DesktopTitleBar />
+      <div className="min-h-0 flex-1">
+        <AuthPage onDone={() => {
+          try { localStorage.removeItem(META_CACHE_KEY); localStorage.removeItem(MSG_CACHE_KEY); } catch { /* 忽略 */ }
+          queryClient.clear();
+          void state.refetch();
+        }} />
+      </div>
     </div>
   );
   if (state.error || !data) return (
-    <div className="app-root flex flex-col items-center justify-center gap-3 bg-[var(--bg)] px-6 text-center">
-      <p className="text-[var(--text)]">没打开成功。</p>
-      <button type="button" className="rounded-full bg-[var(--btn-bg)] px-5 text-[var(--btn-text)]" onClick={() => state.refetch()}>重试</button>
+    <div className="app-root flex flex-col bg-[var(--bg)]">
+      <DesktopTitleBar />
+      <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
+        <p className="text-[var(--text)]">没打开成功。</p>
+        <button type="button" className="rounded-full bg-[var(--btn-bg)] px-5 text-[var(--btn-text)]" onClick={() => state.refetch()}>重试</button>
+      </div>
     </div>
   );
 
@@ -4482,9 +4548,13 @@ export function App() {
             style={{ background: wallpaperBackground, opacity: settings.wallpaperOpacity / 100, filter: settings.wallpaperBlur > 0 ? `blur(${settings.wallpaperBlur}px)` : undefined }} />
         </div>
       )}
+      {/* 桌面壳（Tauri）应用内顶栏：浏览器/移动端不渲染，见 desktop-shell.tsx */}
+      <DesktopTitleBar />
       {/* 移动端抽屉打开时主区抬到余额栏（z-20）之上：抽屉在主区容器内，
-          不抬层的话余额栏会压住抽屉底部，左栏「设置」被挡住点不到 */}
-      <div className={`relative ${isNarrow && (leftOpen || rightOpen === true || roomHistoryOpen) ? "z-30" : "z-10"} flex min-h-0 flex-1 pt-safe pr-safe pl-safe`}>
+          不抬层的话余额栏会压住抽屉底部，左栏「设置」被挡住点不到。
+          顶部安全区不放这一层（会在标签栏上方留空隙），收进标签栏内部
+          （.tab-bar-top），栏背景铺满到屏幕顶边贴紧顶部。 */}
+      <div className={`relative ${isNarrow && (leftOpen || rightOpen === true || roomHistoryOpen) ? "z-30" : "z-10"} flex min-h-0 flex-1 pr-safe pl-safe`}>
         {/* 输入栏弹层全屏遮罩：必须挂在这一层，不能放进 composerBlock——
          * 落地页 landing-composer 的入场动画 transform 会成为 fixed 的
          * containing block，把遮罩困在输入栏宽度内只盖下半截，上半屏
@@ -4521,7 +4591,7 @@ export function App() {
         )}
 
         <main className="flex min-w-0 flex-1 flex-col">
-          <div className={`glass-bar${glassBlurCls} flex items-center gap-1 border-b border-[var(--border)] px-2 py-1.5`}>
+          <div className={`glass-bar${glassBlurCls} tab-bar-top flex items-center gap-1 border-b border-[var(--border)] px-2 pb-1.5 select-none [-webkit-touch-callout:none]`}>
             <button type="button" aria-label="打开 bot 列表" onClick={() => setLeftOpen(true)}
               className={`${iconBtnCls} shrink-0 md:hidden`}><Users size={16} /></button>
             <button type="button" aria-label="搜索 bot、房间与聊天记录" aria-expanded={searchOpen}
@@ -4666,7 +4736,7 @@ export function App() {
               <div className="relative flex min-h-0 flex-1 flex-col" style={{ marginBottom: -composerH }}>
               <div ref={scrollRef} onScroll={onMessagesScroll}
                 style={{ paddingBottom: composerH + 16 }}
-                className={`slim-scroll flex-1 overflow-y-auto ${compact ? "space-y-2.5 pt-3" : "space-y-5 pt-5"}`}>
+                className={`chat-no-select slim-scroll flex-1 overflow-y-auto ${compact ? "space-y-2.5 pt-3" : "space-y-5 pt-5"}`}>
                 {messagesMatchTab && messagesQuery.hasNextPage && (
                   <div className="flex justify-center px-4">
                     <button type="button" aria-label="加载更早的消息"

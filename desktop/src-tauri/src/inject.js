@@ -1,5 +1,6 @@
 // TOMO 桌面壳注入脚本：右键菜单 + Esc 关弹窗。
-// 由 Rust initialization_script 注入，远程网页拿不到 Tauri API。
+// 由 Rust initialization_script 注入。远程网页只有窗口控制权限
+// （capabilities/remote-window.json），顶栏走 window.__TAURI__，其余 API 不授予。
 (function () {
   if (window.__TOMO_DESKTOP__) return;
   window.__TOMO_DESKTOP__ = true;
