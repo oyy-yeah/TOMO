@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- API 29 起才有的属性，基础项继承 values/themes.xml 同名主题 -->
+    <style name="Theme.TOMO" parent="android:Theme.Material.NoActionBar">
+        <item name="android:enforceStatusBarContrast">false</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
+    </style>
+</resources>
